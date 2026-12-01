@@ -22,3 +22,13 @@ tui *args:
 test: build
     uv run --locked python -m unittest discover -s tests
     pnpm test
+
+# Zed の開発拡張と、ローカルの Lean を起動するネイティブプロキシ
+zed:
+    git submodule update --init vendor/zed-lean4
+    cargo build --locked --release --manifest-path vendor/zed-lean4/Cargo.toml -p lean-proxy --target-dir vendor/zed-lean4/target
+    rustup target add wasm32-wasip2
+    cargo build --locked --release --manifest-path zed/Cargo.toml --target wasm32-wasip2
+
+test-zed: zed
+    python3 zed/tests/test_preview.py

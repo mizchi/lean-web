@@ -1,0 +1,3 @@
+[submodule "vendor/zed-lean4"]
+	path = vendor/zed-lean4
+	url = https://github.com/blackbird314/zed-lean4.git
