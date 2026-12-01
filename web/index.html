@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lean Playground</title>
+  <link rel="stylesheet" href="./style.css">
+  <script src="./coi.js"></script>
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header><span class="symbol" aria-hidden="true">∀</span><h1>Lean Playground</h1></header>
+  <main>
+    <section class="editor-pane" aria-label="ソースエディタ">
+      <div class="bar">
+        <label for="source" id="filename">Scratch.lean</label>
+        <label class="open" title="ローカルの Lean ファイルを開く">開く<input id="open-file" type="file" accept=".lean" disabled></label>
+        <button id="run" disabled><span aria-hidden="true">▶</span> 検査する <kbd id="shortcut"></kbd></button>
+      </div>
+      <div class="editor">
+        <div id="numbers" aria-hidden="true"></div>
+        <textarea id="source" wrap="off" spellcheck="false" autocomplete="off" autocapitalize="off" disabled></textarea>
+      </div>
+    </section>
+    <section class="result-pane" aria-labelledby="result-title">
+      <div class="bar"><h2 id="result-title">検査結果</h2><span id="status" role="status">起動中</span></div>
+      <div id="output" aria-live="polite">入力すると Lean が自動で検査します。</div>
+    </section>
+  </main>
+</body>
+</html>

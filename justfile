@@ -1,0 +1,24 @@
+set positional-arguments
+
+default:
+    @just --list
+
+build:
+    pnpm install --frozen-lockfile
+    pnpm build
+
+# Emscripten 4.0.22 で Lean を再リンクしてサイトを生成
+wasm:
+    pnpm install --frozen-lockfile
+    python3 scripts/build.py --relink
+
+web port="8741": build
+    @echo "http://127.0.0.1:{{port}}/lean-web/"
+    python3 -m http.server "$1" --bind 127.0.0.1 --directory dist
+
+tui *args:
+    @uv run --locked playground.py "$@"
+
+test: build
+    uv run --locked python -m unittest discover -s tests
+    pnpm test
