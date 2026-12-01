@@ -27,20 +27,9 @@ just web
 
 リポジトリの **Settings → Pages → Source** で **GitHub Actions** を選ぶ。`main` で **Actions → Lean Web → Run workflow** を実行すると、WASM の再リンク、Chromium での E2E、Pages へのデプロイの順に進む。push と pull request ではビルドと E2E を実行する。配布ディレクトリの中身がプロジェクトサイトの `/lean-web/` に対応する。[workflow](.github/workflows/pages.yml)
 
-## Zed で証明をプレビューする
+## Zed 拡張
 
-Zed の開発拡張 **Lean Web Preview** は、編集中の Lean ファイルに対応する証明ゴール、ローカル仮定、期待される型、診断、`#eval` の値を Markdown ペインに表示する。エディタ上の未保存の変更も対象になる。
-
-1. Rust を rustup で、Lean を elan で用意し、このリポジトリのルートで `just zed` を実行する。
-2. Zed の拡張一覧で **Install Dev Extension** を選び、このリポジトリの [zed](zed) ディレクトリを指定する。拡張 ID は既存の Lean 4 拡張と同じ `lean4`。インストールしたプロファイルではこちらが有効になる。
-3. プロジェクトフォルダーを Zed で開き、[Scratch.lean](Scratch.lean) を選ぶ。初回は拡張が `.lake/InfoView.md` を開く。Markdown ソースが開いた場合は、そのタブで **markdown: open preview to the side** を実行し、左ペインを Lean ファイルに戻す。
-4. `decide` の先頭にカーソルを置くと `⊢ triangle 4 = 10` が見える。`#eval triangle 6` の引数を `7` に変えると、保存する前に評価値が `21` から `28` に変わる。
-
-ペインを再表示するには Lean ファイルを選び、コマンドパレットで **lsp command selector: toggle → Lean 4: Open InfoView** を実行する。生成先の `.lake/InfoView.md` を直接開くこともできる。
-
-Zed 版はホストの Lean を使う。プロジェクトルートに `lakefile.toml` または `lakefile.lean` があれば `lake serve --`、単独ファイルなら `lean --server` を起動する。Lake プロジェクトでは Lake ファイルを含むフォルダーを開く。開発拡張はビルドしたチェックアウトのプロキシを使うので、移動後は `just zed` と開発拡張の再インストールを行う。
-
-[Zed の起動処理](zed/src/lib.rs) と、[固定した上流の InfoView 実装](vendor/zed-lean4) を個別に変更できる。`just test-zed` は単独ファイルとローカルの Lake ライブラリを使うプロジェクトの両方で、カーソル移動、未保存の変更、評価値、エラー表示を検証する。
+Lean のコードと証明ゴールを左右に並べる拡張は、[mizchi/zed-lean-extension](https://github.com/mizchi/zed-lean-extension) に移動した。インストール手順とサンプルもそちらにある。
 
 ## ターミナル版とテスト
 
