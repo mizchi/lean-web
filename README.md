@@ -21,7 +21,7 @@ just web
 
 各 Worker は `lean --json --incr-load` でバッファ全体を検査する。編集が続くと前の Worker を終了する。ブラウザに同梱するモジュールは `Init`、`Std`、`Lean`、`Batteries`。独自の Lake プロジェクトや mathlib は下記の TUI で開ける。
 
-`just wasm` は Emscripten **4.0.22** の `emcc` が PATH にある環境で、固定した Lean の静的ライブラリから `lean.wasm` と `lean.js` を再リンクする。上流リリースの SHA-256 で両方を検証してからサイトに組み込む。この手順と高速な `just build` が使う配布バイナリは同一。取得元とハッシュは [build.py](scripts/build.py) にある。[上流のリンクキット](https://github.com/cauli/lean4/releases/tag/browser-62b6a22-compact1) · [ライブラリの配布元](https://github.com/live-codes/browser-lean/tree/a8aed095534e67061e2626b94e8e69193099091d/public)
+`just wasm` は リポジトリの `.cache/emsdk/` に Emscripten **4.0.22** を用意し、固定した Lean の静的ライブラリから `lean.wasm` と `lean.js` を再リンクする。上流リリースの SHA-256 で両方を検証してからサイトに組み込む。この手順と高速な `just build` が使う配布バイナリは同一。取得元とハッシュは [build.py](scripts/build.py) にある。[上流のリンクキット](https://github.com/cauli/lean4/releases/tag/browser-62b6a22-compact1) · [ライブラリの配布元](https://github.com/live-codes/browser-lean/tree/a8aed095534e67061e2626b94e8e69193099091d/public)
 
 ## GitHub Pages
 

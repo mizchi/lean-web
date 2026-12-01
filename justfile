@@ -10,7 +10,7 @@ build:
 # Emscripten 4.0.22 で Lean を再リンクしてサイトを生成
 wasm:
     pnpm install --frozen-lockfile
-    python3 scripts/build.py --relink
+    bash scripts/build-wasm.sh
 
 web port="8741": build
     @echo "http://127.0.0.1:{{port}}/lean-web/"
