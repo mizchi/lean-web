@@ -1,6 +1,12 @@
 import asyncio
 from pathlib import Path
 
+from pygments.lexer import inherit
+from pygments.lexers.lean import Lean4Lexer
+from pygments.token import Comment, Generic, Keyword, Number, String
+from rich.style import Style
+from rich.syntax import ANSISyntaxTheme, Syntax
+from rich.text import Text
 from textual import work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -8,6 +14,29 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Footer, Header, Label, Static, TextArea
 
 from checker import check
+
+
+class LeanLexer(Lean4Lexer):
+    # At the start of a line, Pygments' word boundary before '#' misses Lean commands.
+    tokens = {"root": [(r"#[^\W\d]\w*", Keyword.Namespace), inherit]}
+
+
+class LeanEditor(TextArea):
+    syntax = Syntax("", LeanLexer(stripnl=False, ensurenl=False), theme=ANSISyntaxTheme({
+        Keyword: Style(color="#dab6ef"), Keyword.Type: Style(color="#8ed6dc"),
+        Number: Style(color="#a4bdff"), String: Style(color="#efbf89"),
+        Comment: Style(color="#99b2a4"), String.Doc: Style(color="#99b2a4"),
+        Generic.Error: Style(color="#ffad99"),
+    }))
+
+    def _build_highlight_map(self) -> None:
+        super()._build_highlight_map()
+        # Lex the full document so a comment opened on an earlier line retains its state.
+        self.styled_lines = self.syntax.highlight(self.text).split("\n", allow_blank=True)
+
+    def get_line(self, line_index: int) -> Text:
+        # TextArea applies selection and cursor styles to the returned line in place.
+        return self.styled_lines[line_index].copy()
 
 
 class Playground(App):
@@ -41,7 +70,7 @@ class Playground(App):
         with Horizontal():
             with Vertical(id="editor-panel"):
                 yield Label(self.path.name, markup=False)
-                yield TextArea(self.path.read_text(), id="editor", show_line_numbers=True)
+                yield LeanEditor(self.path.read_text(), id="editor", show_line_numbers=True)
             with Vertical(id="result-panel"):
                 yield Label("検査結果", id="status")
                 with VerticalScroll():

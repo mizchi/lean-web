@@ -1,5 +1,20 @@
 import { test, expect } from '@playwright/test'
 
+test('Lean tokens are colored inside the editable source', async ({page}) => {
+  await page.goto('./')
+  const editor = page.getByRole('textbox', {name: 'Scratch.lean'})
+  const token = text => editor.getByText(text, {exact: true}).first()
+  await expect(token('def')).toBeVisible({timeout: 10000})
+  await editor.fill('#eval "theorem"\n/- outer /- inner -/ still a comment -/\n#eval 27')
+  const colors = []
+  for (const text of ['#eval', '"theorem"', '/- outer /- inner -/ still a comment -/', '27']) {
+    await expect(token(text)).toBeVisible()
+    colors.push(await token(text).evaluate(node => getComputedStyle(node).color))
+  }
+  expect(new Set(colors).size).toBe(4)
+  await expect(page.locator('#output')).toContainText('27')
+})
+
 test('a static project page diagnoses the latest buffer in the browser', async ({page}) => {
   const requests = []
   page.context().on('request', req => requests.push(req))

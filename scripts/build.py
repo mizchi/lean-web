@@ -142,6 +142,7 @@ def assemble(site, do_link):
     shutil.copyfile(modules / "fflate/umd/index.js", runtime / "fflate.js")
     notices = site / "licenses"
     notices.mkdir(exist_ok=True)
+    subprocess.run(["node", "scripts/bundle-editor.mjs", str(site)], cwd=ROOT, check=True)
     for src, name in [(recipe / "LICENSE", "Lean.txt"), (recipe / "LICENSES", "Lean-third-party.txt"),
                       (modules / "fflate/LICENSE", "fflate.txt"), (modules / "coi-serviceworker/LICENSE", "coi.txt")]:
         shutil.copyfile(src, notices / name)

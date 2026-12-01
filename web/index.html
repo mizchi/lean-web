@@ -13,14 +13,11 @@
   <main>
     <section class="editor-pane" aria-label="ソースエディタ">
       <div class="bar">
-        <label for="source" id="filename">Scratch.lean</label>
+        <span id="filename">Scratch.lean</span>
         <label class="open" title="ローカルの Lean ファイルを開く">開く<input id="open-file" type="file" accept=".lean" disabled></label>
         <button id="run" disabled><span aria-hidden="true">▶</span> 検査する <kbd id="shortcut"></kbd></button>
       </div>
-      <div class="editor">
-        <div id="numbers" aria-hidden="true"></div>
-        <textarea id="source" wrap="off" spellcheck="false" autocomplete="off" autocapitalize="off" disabled></textarea>
-      </div>
+      <div class="editor" id="source"></div>
     </section>
     <section class="result-pane" aria-labelledby="result-title">
       <div class="bar"><h2 id="result-title">検査結果</h2><span id="status" role="status">起動中</span></div>

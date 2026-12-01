@@ -1,8 +1,14 @@
-const source = document.querySelector('#source')
+import {EditorState} from '@codemirror/state'
+import {EditorView, keymap, lineNumbers} from '@codemirror/view'
+import {defaultKeymap, history, historyKeymap} from '@codemirror/commands'
+import {syntaxHighlighting} from '@codemirror/language'
+import {classHighlighter} from '@lezer/highlight'
+import {leanLanguage} from '@exercism/codemirror-lang-lean'
+
+let editor
 const run = document.querySelector('#run')
 const status = document.querySelector('#status')
 const output = document.querySelector('#output')
-const numbers = document.querySelector('#numbers')
 const openFile = document.querySelector('#open-file')
 
 let revision = 0
@@ -107,31 +113,35 @@ function schedule(delay = 350) {
   clearTimeout(timer)
   stopWorker()
   setStatus('入力待ち…')
-  timer = setTimeout(() => check(id, source.value), delay)
+  timer = setTimeout(() => check(id, editor.state.doc.toString()), delay)
 }
 
-function updateLines() {
-  numbers.textContent = source.value.split('\n').map((_, index) => index + 1).join('\n')
-  numbers.scrollTop = source.scrollTop
+function openSource(name, doc) {
+  const state = EditorState.create({doc, extensions: [
+    leanLanguage, syntaxHighlighting(classHighlighter), lineNumbers(), history(),
+    keymap.of([...defaultKeymap, ...historyKeymap]), EditorState.tabSize.of(2),
+    EditorView.contentAttributes.of({'aria-labelledby': 'filename', spellcheck: 'false'}),
+    EditorView.updateListener.of(update => { if (update.docChanged) schedule() }),
+  ]})
+  if (editor) editor.setState(state)
+  else editor = new EditorView({state, parent: document.querySelector('#source')})
+  document.querySelector('#filename').textContent = name
+  schedule(0)
 }
 
 run.addEventListener('click', () => schedule(0))
-source.addEventListener('input', () => { updateLines(); schedule() })
-source.addEventListener('scroll', () => { numbers.scrollTop = source.scrollTop })
 window.addEventListener('keydown', event => {
   if (!run.disabled && (event.metaKey || event.ctrlKey) && event.key === 'Enter') {
     event.preventDefault()
+    event.stopPropagation()
     schedule(0)
   }
-})
+}, true)
 openFile.addEventListener('change', async () => {
   const file = openFile.files[0]
   if (!file) return
-  source.value = await file.text()
-  document.querySelector('#filename').textContent = file.name
+  openSource(file.name, await file.text())
   openFile.value = ''
-  updateLines()
-  schedule(0)
 })
 
 if (!crossOriginIsolated) {
@@ -139,10 +149,8 @@ if (!crossOriginIsolated) {
   output.textContent = 'HTTPS または localhost で開き、Service Worker を許可してください。'
 } else {
   try {
-    source.value = await (await asset('./Scratch.lean')).text()
-    updateLines()
-    source.disabled = run.disabled = openFile.disabled = false
-    schedule(0)
+    openSource('Scratch.lean', await (await asset('./Scratch.lean')).text())
+    run.disabled = openFile.disabled = false
   } catch (error) {
     setStatus('読み込みエラー', 'error')
     output.textContent = String(error)
