@@ -1,9 +1,10 @@
 import {EditorState} from '@codemirror/state'
 import {EditorView, keymap, lineNumbers} from '@codemirror/view'
-import {defaultKeymap, history, historyKeymap} from '@codemirror/commands'
+import {defaultKeymap, history, historyKeymap, undo} from '@codemirror/commands'
 import {syntaxHighlighting} from '@codemirror/language'
 import {classHighlighter} from '@lezer/highlight'
 import {leanLanguage} from '@exercism/codemirror-lang-lean'
+import {setupTutor} from './tutor.js'
 
 let editor
 const run = document.querySelector('#run')
@@ -12,6 +13,7 @@ const output = document.querySelector('#output')
 const openFile = document.querySelector('#open-file')
 
 let revision = 0
+let diagnostics = []
 let timer
 let activeWorker
 let watchdog
@@ -59,6 +61,7 @@ function setStatus(text, state = '') {
 }
 
 function render(messages) {
+  diagnostics = messages.map(({severity, line = null, column = null, text}) => ({severity, line, column, text}))
   output.replaceChildren()
   for (const message of messages) {
     const entry = document.createElement('article')
@@ -117,9 +120,10 @@ function schedule(delay = 350) {
 }
 
 function openSource(name, doc) {
+  diagnostics = []
   const state = EditorState.create({doc, extensions: [
     leanLanguage, syntaxHighlighting(classHighlighter), lineNumbers(), history(),
-    keymap.of([...defaultKeymap, ...historyKeymap]), EditorState.tabSize.of(2),
+    keymap.of([...defaultKeymap, ...historyKeymap, {mac: 'Ctrl-z', run: undo}]), EditorState.tabSize.of(2),
     EditorView.contentAttributes.of({'aria-labelledby': 'filename', spellcheck: 'false'}),
     EditorView.updateListener.of(update => { if (update.docChanged) schedule() }),
   ]})
@@ -127,6 +131,33 @@ function openSource(name, doc) {
   else editor = new EditorView({state, parent: document.querySelector('#source')})
   document.querySelector('#filename').textContent = name
   schedule(0)
+}
+
+function tutorContext() {
+  const {doc, selection} = editor.state
+  const {from, to, head} = selection.main
+  const line = doc.lineAt(head)
+  let first = line.number
+  while (first > 0 && !/^\s*(theorem|lemma|def|example|instance|abbrev)\b/.test(doc.line(first).text)) first--
+  if (!first) first = Math.max(1, line.number - 5)
+  const last = Math.min(doc.lines, line.number + 3)
+  let goal = null
+  let distance = Infinity
+  for (const message of diagnostics) {
+    if (message.line == null || !/⊢|unsolved goals/i.test(message.text)) continue
+    const delta = Math.abs(message.line - line.number)
+    if (delta < distance) {
+      distance = delta
+      goal = message.text
+    }
+  }
+  return {
+    filename: document.querySelector('#filename').textContent, revision,
+    cursor: {line: line.number, column: Array.from(doc.sliceString(line.from, head)).length + 1},
+    selection: doc.sliceString(from, to),
+    excerpt: doc.sliceString(doc.line(first).from, doc.line(last).to),
+    diagnostics, goal,
+  }
 }
 
 run.addEventListener('click', () => schedule(0))
@@ -151,6 +182,7 @@ if (!crossOriginIsolated) {
   try {
     openSource('Scratch.lean', await (await asset('./Scratch.lean')).text())
     run.disabled = openFile.disabled = false
+    setupTutor(editor, tutorContext)
   } catch (error) {
     setStatus('読み込みエラー', 'error')
     output.textContent = String(error)

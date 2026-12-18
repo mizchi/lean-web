@@ -9,7 +9,13 @@
   <script type="module" src="./app.js"></script>
 </head>
 <body>
-  <header><span class="symbol" aria-hidden="true">∀</span><h1>Lean Playground</h1></header>
+  <header>
+    <span class="symbol" aria-hidden="true">∀</span><h1>Lean Playground</h1>
+    <button id="toggle-tutor" aria-expanded="false" aria-controls="tutor" disabled>
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 3h12a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-7l-6 4v-4a3 3 0 0 1-2-3V6a3 3 0 0 1 3-3Z"/><path d="M8 9h8m-8 4h5"/></svg>
+      家庭教師
+    </button>
+  </header>
   <main>
     <section class="editor-pane" aria-label="ソースエディタ">
       <div class="bar">
@@ -22,6 +28,37 @@
     <section class="result-pane" aria-labelledby="result-title">
       <div class="bar"><h2 id="result-title">検査結果</h2><span id="status" role="status">起動中</span></div>
       <div id="output" aria-live="polite">入力すると Lean が自動で検査します。</div>
+    </section>
+    <section id="tutor" aria-labelledby="tutor-title" hidden>
+      <div class="bar">
+        <h2 id="tutor-title">家庭教師</h2>
+        <select id="hint-level" aria-label="ヒントの段階">
+          <option value="L0">L0　ゴールの意味</option>
+          <option value="L1" selected>L1　概念・補題</option>
+          <option value="L2">L2　証明の方針</option>
+          <option value="L3">L3　一手のコード</option>
+          <option value="L4">L4　修正コード全体</option>
+        </select>
+        <button id="close-tutor" aria-label="家庭教師を閉じる">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg>
+        </button>
+      </div>
+      <div id="messages" role="log" aria-label="質問と回答">
+        <p>質問したい箇所にカーソルを置くか、コードを選択してください。</p>
+        <p>コードが必要なときは L3 か L4 を選び、「コードを見せて」と質問してください。</p>
+      </div>
+      <form id="ask">
+        <button type="button" id="apply" hidden>エディタに適用</button>
+        <textarea id="question" rows="3" aria-label="質問" placeholder="どこで困っていますか？" required></textarea>
+        <div class="actions">
+          <button type="button" id="mic" aria-pressed="false">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3m-4 0h8"/></svg>
+            音声入力
+          </button>
+          <button id="send">送信</button>
+        </div>
+        <small>送信時に質問、ファイル名、コードの抜粋・選択範囲、検査結果を Claude に渡します。</small>
+      </form>
     </section>
   </main>
 </body>

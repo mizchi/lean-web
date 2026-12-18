@@ -16,6 +16,10 @@ web port="8741": build
     @echo "http://127.0.0.1:{{port}}/lean-web/"
     python3 -m http.server "$1" --bind 127.0.0.1 --directory dist
 
+tutor port="8741": build
+    @echo "http://127.0.0.1:{{port}}/lean-web/"
+    python3 tutor.py "$1"
+
 tui *args:
     @uv run --locked playground.py "$@"
 

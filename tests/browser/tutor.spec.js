@@ -1,0 +1,95 @@
+import { test, expect } from '@playwright/test'
+
+async function stubTutor(page, answer) {
+  const requests = []
+  const respond = route => {
+    requests.push(route.request())
+    return route.fulfill({json: {answer}})
+  }
+  await page.route('**/lean-web/tutor', respond)
+  // The COI service worker forwards requests on static hosts. Only context routes see those.
+  await page.context().route('**/lean-web/tutor', respond)
+  await page.goto('./')
+  await expect(page.locator('#open-file')).toBeEnabled()
+  return requests
+}
+
+test('ask about the nearest Lean goal, apply the last suggestion and undo', async ({page}) => {
+  const requests = await stubTutor(page, '反射律を使います。\n```lean\nskip\n```\n```lean\nrfl\n```')
+  await page.locator('#open-file').setInputFiles({
+    name: 'Goals.lean', mimeType: 'text/plain',
+    buffer: Buffer.from('example (n : Nat) : n = n := by\n  skip\n\nexample : 1 = 1 := by\n  skip\n-- end'),
+  })
+  const output = page.locator('#output')
+  await expect(output).toContainText('⊢ 1 = 1')
+  const editor = page.getByRole('textbox', {name: 'Goals.lean'})
+  const line = editor.locator('.cm-line').nth(4)
+  await editor.getByText('skip', {exact: true}).last().dblclick({timeout: 5000})
+  await page.getByRole('button', {name: '家庭教師', exact: true}).click()
+  const mic = page.getByRole('button', {name: '音声入力'})
+  const supported = await page.evaluate(() => Boolean(window.SpeechRecognition || window.webkitSpeechRecognition))
+  await expect(mic).toBeEnabled({enabled: supported})
+  if (!supported) await expect(mic).toHaveAttribute('title', /非対応|対応していません/)
+  const level = page.getByLabel('ヒントの段階')
+  await expect(level).toHaveValue('L1')
+  await level.selectOption('L3')
+  const question = '次の一手をコードで見せてください'
+  await page.getByRole('textbox', {name: '質問'}).fill(question)
+  const apply = page.getByRole('button', {name: 'エディタに適用'})
+  await expect(apply).toBeHidden()
+  expect(requests).toHaveLength(0)
+  await page.getByRole('button', {name: '送信'}).click()
+  await expect(page.getByRole('log')).toContainText('反射律を使います。', {timeout: 5000})
+  expect(requests).toHaveLength(1)
+  expect(requests[0].method()).toBe('POST')
+  const packet = requests[0].postDataJSON()
+  expect(packet).toMatchObject({
+    filename: 'Goals.lean', cursor: {line: 5, column: 7}, selection: 'skip',
+    excerpt: 'example : 1 = 1 := by\n  skip\n-- end',
+    goal: expect.stringContaining('⊢ 1 = 1'), question, hintLevel: 'L3',
+  })
+  expect(packet.revision).toBeGreaterThan(0)
+  expect(packet.diagnostics).toContainEqual({
+    severity: 'error', line: 1, column: expect.any(Number), text: expect.stringContaining('⊢ n = n'),
+  })
+  await expect(line).toHaveText('skip')
+  await apply.click()
+  await expect(line).toHaveText('rfl')
+  await expect(output).not.toContainText('⊢ 1 = 1')
+  await page.keyboard.press('Control+z')
+  await expect(line).toHaveText('skip', {timeout: 5000})
+  await expect(output).toContainText('⊢ 1 = 1')
+  expect(requests).toHaveLength(1)
+})
+
+test('dictation edits the question only and a suggestion can be inserted at the cursor', async ({page}) => {
+  await page.setViewportSize({width: 375, height: 800})
+  await page.addInitScript(() => {
+    window.SpeechRecognition = class {
+      start() {
+        if (this.lang === 'ja-JP' && this.interimResults) {
+          this.onresult({results: [[{transcript: '次の一手'}]]})
+          this.onresult({results: [[{transcript: '次の一手を見せて'}]]})
+        }
+        this.onend()
+      }
+    }
+  })
+  const requests = await stubTutor(page, '```lean\nrfl\n```')
+  const editor = page.getByRole('textbox', {name: 'Scratch.lean'})
+  await editor.fill('example : 1 = 1 := by ')
+  await editor.press('End')
+  await page.locator('#toggle-tutor').click()
+  const question = page.getByRole('textbox', {name: '質問'})
+  await question.fill('この等式の')
+  await page.getByRole('button', {name: '音声入力'}).click()
+  await expect(question).toHaveValue('この等式の次の一手を見せて', {timeout: 5000})
+  expect(requests).toHaveLength(0)
+  await page.getByLabel('ヒントの段階').selectOption('L3')
+  await page.getByRole('button', {name: '送信'}).click()
+  await page.getByRole('button', {name: 'エディタに適用'}).click({timeout: 5000})
+  expect(requests[0].postDataJSON().selection).toBe('')
+  await expect(editor).toHaveText('example : 1 = 1 := by rfl', {timeout: 5000})
+  await expect(page.locator('#status')).toHaveText('成功')
+  expect(await page.evaluate(() => document.body.scrollWidth)).toBe(375)
+})
