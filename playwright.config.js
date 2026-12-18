@@ -10,7 +10,7 @@ export default defineConfig({
     channel: process.env.PLAYWRIGHT_CHANNEL || undefined,
   },
   webServer: {
-    command: 'python3 -m http.server 4199 --bind 127.0.0.1 --directory dist',
+    command: 'node serve.mjs 4199',
     url: 'http://127.0.0.1:4199/lean-web/',
   },
 })

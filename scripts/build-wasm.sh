@@ -15,4 +15,4 @@ fi
 "$sdk/emsdk" install 4.0.22
 "$sdk/emsdk" activate 4.0.22
 source "$sdk/emsdk_env.sh"
-exec python3 scripts/build.py --relink
+exec node scripts/build.mjs --relink

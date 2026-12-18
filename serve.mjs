@@ -1,0 +1,49 @@
+import {createReadStream} from 'node:fs'
+import {realpath, stat} from 'node:fs/promises'
+import {createServer} from 'node:http'
+import {extname, join, sep} from 'node:path'
+import {pipeline} from 'node:stream/promises'
+
+const DIST = join(import.meta.dirname, 'dist')
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.wasm': 'application/wasm',
+  '.lean': 'text/plain; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+}
+
+export async function serveStatic(req, res, dist = DIST) {
+  try {
+    const [rawPath] = req.url.split('?', 1)
+    const pathname = decodeURIComponent(rawPath)
+    if (!pathname.startsWith('/') || pathname.startsWith('//') || pathname.includes('\\') ||
+        pathname.split('/').includes('..')) return res.writeHead(404).end()
+    const file = await realpath(join(dist, pathname, pathname.endsWith('/') ? 'index.html' : ''))
+    if (!file.startsWith(dist + sep)) return res.writeHead(404).end()
+    const info = await stat(file)
+    if (info.isDirectory() && !pathname.endsWith('/')) {
+      const query = req.url.slice(rawPath.length)
+      return res.writeHead(301, {Location: rawPath + '/' + query}).end()
+    }
+    if (!info.isFile()) return res.writeHead(404).end()
+    res.writeHead(200, {
+      'Content-Type': MIME[extname(file)] ?? 'application/octet-stream',
+      'Content-Length': info.size,
+    })
+    if (req.method === 'HEAD') return res.end()
+    await pipeline(createReadStream(file), res)
+  } catch {
+    if (!res.headersSent) res.writeHead(404).end()
+  }
+}
+
+if (import.meta.main) {
+  createServer((req, res) => {
+    if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res)
+    res.writeHead(405, {Allow: 'GET, HEAD'}).end()
+  }).listen(Number(process.argv[2] ?? 8741), '127.0.0.1')
+}

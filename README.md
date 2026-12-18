@@ -4,14 +4,14 @@
 
 ## ローカルで試す
 
-Node.js 24、pnpm、Python 3、Git、curl、just を使う。
+Node.js 24 以上、pnpm、Git、curl、just を使う。TUI とネイティブ検査には elan も必要。
 
 ```sh
 just web
 # http://127.0.0.1:8741/lean-web/
 ```
 
-`just build` は静的サイトを `dist/lean-web/` に生成する。HTTP サーバーはこのディレクトリのファイルを配信するだけでよい。WASM の共有メモリに必要なクロスオリジン分離はサイト配下の Service Worker が設定する。HTTPS または loopback の URL でトップレベルのタブを開く。
+`just build` は静的サイトを `dist/lean-web/` に生成する。`just web` はビルド後に [serve.mjs](serve.mjs) で配信する。ポートは `just web 9000` のように指定できる。WASM の共有メモリに必要なクロスオリジン分離はサイト配下の Service Worker が設定する。HTTPS または loopback の URL でトップレベルのタブを開く。
 
 ## 家庭教師に質問する
 
@@ -31,7 +31,7 @@ just web
 
 各 Worker は `lean --json --incr-load` でバッファ全体を検査する。編集が続くと前の Worker を終了する。ブラウザに同梱するモジュールは `Init`、`Std`、`Lean`、`Batteries`。独自の Lake プロジェクトや mathlib は下記の TUI で開ける。
 
-`just wasm` は リポジトリの `.cache/emsdk/` に Emscripten **4.0.22** を用意し、固定した Lean の静的ライブラリから `lean.wasm` と `lean.js` を再リンクする。上流リリースの SHA-256 で両方を検証してからサイトに組み込む。この手順と高速な `just build` が使う配布バイナリは同一。取得元とハッシュは [build.py](scripts/build.py) にある。[上流のリンクキット](https://github.com/cauli/lean4/releases/tag/browser-62b6a22-compact1) · [ライブラリの配布元](https://github.com/live-codes/browser-lean/tree/a8aed095534e67061e2626b94e8e69193099091d/public)
+`just wasm` はリポジトリの `.cache/emsdk/` に Emscripten **4.0.22** を用意し、固定した Lean の静的ライブラリから `lean.wasm` と `lean.js` を再リンクする。上流リリースの SHA-256 で両方を検証してからサイトに組み込む。この手順と高速な `just build` が使う配布バイナリは同一。取得元とハッシュは [build.mjs](scripts/build.mjs) にある。再リンク時のみ、上流の `cauli/lean4` のスクリプトを実行するために `python3` が必要。[上流のリンクキット](https://github.com/cauli/lean4/releases/tag/browser-62b6a22-compact1) · [ライブラリの配布元](https://github.com/live-codes/browser-lean/tree/a8aed095534e67061e2626b94e8e69193099091d/public)
 
 ## GitHub Pages
 
@@ -48,7 +48,9 @@ just tui
 just tui /path/to/project/Example.lean
 ```
 
-TUI には uv と elan が必要。Ctrl+R または F5 で検査、Ctrl+Q で終了する。付属の例題にはネイティブ Lean 4.36.0 を使う。Lake の依存モジュールを使うファイルは、そのプロジェクトで先に `lake build` しておく。
+TUI は Node.js の標準ライブラリで動作し、elan 経由で `lean` または `lake env lean` を起動する。Ctrl+R または F5 で検査、Ctrl+Q で終了する。編集内容はメモリ上にだけ保持する。付属の例題にはネイティブ Lean 4.36.0 を使う。Lake の依存モジュールを使うファイルは、そのプロジェクトで先に `lake build` しておく。
+
+`just test` は Node.js のテスト（家庭教師、ネイティブ検査、ハイライト）と Playwright のブラウザテストを実行する。
 
 ```sh
 pnpm install --frozen-lockfile

@@ -1,13 +1,9 @@
 import {spawn as nodeSpawn} from 'node:child_process'
 import {once} from 'node:events'
-import {createReadStream} from 'node:fs'
-import {realpath, stat} from 'node:fs/promises'
 import {createServer} from 'node:http'
-import {extname, join, sep} from 'node:path'
 import {buffer, text} from 'node:stream/consumers'
-import {pipeline} from 'node:stream/promises'
+import {serveStatic} from './serve.mjs'
 
-const DIST = join(import.meta.dirname, 'dist')
 const SIZE_ERROR = {error: '質問と検査結果を合わせて 1 MiB 以内にしてください。'}
 const MOCK_ANSWER = '等式の両辺が同じなので、反射律を使えます。\n```lean\nrfl\n```'
 const HINTS = {
@@ -107,43 +103,7 @@ async function handleTutor(req, res) {
   }
 }
 
-const MIME = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.wasm': 'application/wasm',
-  '.lean': 'text/plain; charset=utf-8',
-  '.txt': 'text/plain; charset=utf-8',
-}
-
-async function serveStatic(req, res, dist) {
-  try {
-    const [rawPath] = req.url.split('?', 1)
-    const pathname = decodeURIComponent(rawPath)
-    if (!pathname.startsWith('/') || pathname.startsWith('//') || pathname.includes('\\') ||
-        pathname.split('/').includes('..')) return res.writeHead(404).end()
-    const file = await realpath(join(dist, pathname, pathname.endsWith('/') ? 'index.html' : ''))
-    if (!file.startsWith(dist + sep)) return res.writeHead(404).end()
-    const info = await stat(file)
-    if (info.isDirectory() && !pathname.endsWith('/')) {
-      const query = req.url.slice(rawPath.length)
-      return res.writeHead(301, {Location: rawPath + '/' + query}).end()
-    }
-    if (!info.isFile()) return res.writeHead(404).end()
-    res.writeHead(200, {
-      'Content-Type': MIME[extname(file)] ?? 'application/octet-stream',
-      'Content-Length': info.size,
-    })
-    if (req.method === 'HEAD') return res.end()
-    await pipeline(createReadStream(file), res)
-  } catch {
-    if (!res.headersSent) res.writeHead(404).end()
-  }
-}
-
-export function createTutorServer(dist = DIST) {
+export function createTutorServer(dist) {
   const server = createServer((req, res) => {
     if (req.method === 'POST') return handleTutor(req, res)
     if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res, dist)
