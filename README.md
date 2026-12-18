@@ -15,7 +15,9 @@ just web
 
 ## 家庭教師に質問する
 
-ログイン済みの `claude` CLI がある環境で `just tutor` を実行し、http://127.0.0.1:8741/lean-web/ の「家庭教師」を開く。固定の回答で試すには `LEAN_WEB_TUTOR_MOCK=1 just tutor` を使う。`just web` と GitHub Pages には質問用のプロキシはない。
+ログイン済みの `claude` CLI がある環境で `just tutor` を実行し、http://127.0.0.1:8741/lean-web/ の「家庭教師」を開く。ポートを変えるには `just tutor 9000` のように指定する。固定の回答で試すには `LEAN_WEB_TUTOR_MOCK=1 just tutor` を使う。
+
+`just tutor` はサイトをビルドしてから Node.js で [tutor.mjs](tutor.mjs) を起動する。ビルド済みの `dist/` を使う場合は `node tutor.mjs` で直接起動できる。プロキシ単体のテストは `node --test tests/tutor.test.mjs` で実行できる。`just web` と GitHub Pages には質問用のプロキシはない。
 
 質問したい箇所にカーソルを置き、必要ならコードを選択する。ヒントはゴールの言い換え（L0）、概念・補題（既定の L1）、方針（L2）から選べる。一手分（L3）や修正全体（L4）のコードが欲しいときは、段階を選んで質問にもその旨を書く。「エディタに適用」で、適用時の選択範囲を置き換える。選択がなければカーソル位置に挿入する。
 
