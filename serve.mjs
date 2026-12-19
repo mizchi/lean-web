@@ -48,9 +48,17 @@ export async function serveStatic(req, res, dist = DIST, transformHtml) {
   }
 }
 
+export function listenFromCLI(server) {
+  server.listen(Number(process.argv[2] ?? 0), '127.0.0.1', () => {
+    const {address, port} = server.address()
+    console.log(`http://${address}:${port}/lean-web/`)
+  })
+}
+
 if (import.meta.main) {
-  createServer((req, res) => {
+  const server = createServer((req, res) => {
     if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res)
     res.writeHead(405, {Allow: 'GET, HEAD'}).end()
-  }).listen(Number(process.argv[2] ?? 8741), '127.0.0.1')
+  })
+  listenFromCLI(server)
 }

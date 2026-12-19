@@ -12,13 +12,11 @@ wasm:
     pnpm install --frozen-lockfile
     bash scripts/build-wasm.sh
 
-web port="8741": build
-    @echo "http://127.0.0.1:{{port}}/lean-web/"
-    node serve.mjs "$1"
+web port="": build
+    @node serve.mjs ${1:+"$1"}
 
-tutor port="8741": build
-    @echo "http://127.0.0.1:{{port}}/lean-web/"
-    node tutor.mjs "$1"
+tutor port="": build
+    @node tutor.mjs ${1:+"$1"}
 
 tui *args:
     @node playground.mjs "$@"

@@ -8,14 +8,15 @@ Node.js 24.4.0 以上、pnpm、Git、curl、just を使う。TUI とネイティ
 
 ```sh
 just web
-# http://127.0.0.1:8741/lean-web/
 ```
 
-`just build` は静的サイトを `dist/lean-web/` に生成する。`just web` はビルド後に [serve.mjs](serve.mjs) で配信する。ポートは `just web 9000` のように指定できる。WASM の共有メモリに必要なクロスオリジン分離はサイト配下の Service Worker が設定する。HTTPS または loopback の URL でトップレベルのタブを開く。
+`just web` を実行し、ターミナルに表示された URL を開く。既定では起動時に OS が空きポートをランダムに割り当てる。ブックマークなどで URL を固定するには、`just web 9000` のようにポートを指定する。この場合の URL は http://127.0.0.1:9000/lean-web/ になる。
+
+`just build` は静的サイトを `dist/lean-web/` に生成する。`just web` はビルド後に [serve.mjs](serve.mjs) で配信する。WASM の共有メモリに必要なクロスオリジン分離はサイト配下の Service Worker が設定する。HTTPS または loopback の URL でトップレベルのタブを開く。
 
 ## 家庭教師に質問する
 
-ログイン済みの `claude` または `agy` CLI がある環境で `just tutor` を実行し、http://127.0.0.1:8741/lean-web/ の「家庭教師」を開く。ポートを変えるには `just tutor 9000` のように指定する。固定の回答で試すには `LEAN_WEB_TUTOR_MOCK=1 just tutor` を使う。
+ログイン済みの `claude` または `agy` CLI がある環境で `just tutor` を実行し、ターミナルに表示された URL を開いて「家庭教師」を選ぶ。`just web` と同様に、既定では起動時にランダムな空きポートを使う。`just tutor 9000` で起動すると http://127.0.0.1:9000/lean-web/ で開ける。固定の回答で試すには `LEAN_WEB_TUTOR_MOCK=1 just tutor` を使う。
 
 `just tutor` はサイトをビルドしてから Node.js で [tutor.mjs](tutor.mjs) を起動する。ビルド済みの `dist/` を使う場合は `node tutor.mjs` で直接起動できる。プロキシ単体のテストは `node --test tests/tutor.test.mjs tests/materials.test.mjs` で実行できる。
 

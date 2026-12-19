@@ -10,7 +10,7 @@ import {buffer} from 'node:stream/consumers'
 import {setTimeout as delay} from 'node:timers/promises'
 import {extract} from './extract.mjs'
 import {getMaterial, listMaterials, RequestError, saveMaterial} from './materials.mjs'
-import {serveStatic} from './serve.mjs'
+import {listenFromCLI, serveStatic} from './serve.mjs'
 
 const SIZE_ERROR = {error: '質問と検査結果を合わせて 1 MiB 以内にしてください。'}
 const MAX_BACKENDS = 2
@@ -338,5 +338,5 @@ export function createTutorServer(dist, spawn = nodeSpawn) {
 }
 
 if (import.meta.main) {
-  createTutorServer().listen(Number(process.argv[2] ?? 8741), '127.0.0.1')
+  listenFromCLI(createTutorServer())
 }
