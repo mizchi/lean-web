@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto'
-import {lstat, mkdir, readFile, readdir, rename, rm, writeFile} from 'node:fs/promises'
+import {constants, lstat, mkdir, open, readdir, rename, rm, utimes, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 
 export class RequestError extends Error {
@@ -10,6 +10,7 @@ export class RequestError extends Error {
 }
 
 const validId = /^[a-zA-Z0-9_-]+$/
+const saving = new Set()
 
 function materialPath(dir, id) {
   if (typeof id !== 'string' || !validId.test(id)) throw new RequestError('教材 ID が不正です。')
@@ -22,7 +23,18 @@ export async function ensureDirectory(dir) {
 }
 
 function heading(markdown) {
-  return /^#{1,6}[ \t]+(.+)$/m.exec(markdown)?.[1].trim()
+  let fence = 0
+  for (const line of markdown.split(/\r?\n/)) {
+    const ticks = /^ *(`{3,})(.*)$/.exec(line)
+    if (fence) {
+      if (ticks && ticks[1].length >= fence && !ticks[2].trim()) fence = 0
+    } else if (ticks) {
+      fence = ticks[1].length
+    } else {
+      const title = /^#{1,6}[ \t]+(.+)$/.exec(line)?.[1].trim()
+      if (title) return title
+    }
+  }
 }
 
 // Keep a fallback title in a Markdown comment only for documents without a heading.
@@ -34,9 +46,11 @@ const titleComment = /^<!-- lean-web-title: ([\w-]+) -->\n/
 export async function getMaterial(dir, id) {
   const file = materialPath(dir, id)
   await ensureDirectory(dir)
-  const info = await lstat(file)
+  if (!(await lstat(file)).isFile()) throw new RequestError('教材が見つかりません。', 404)
+  await using handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW)
+  const info = await handle.stat()
   if (!info.isFile()) throw new RequestError('教材が見つかりません。', 404)
-  const contents = await readFile(file, 'utf8')
+  const contents = await handle.readFile('utf8')
   const metadata = titleComment.exec(contents)
   const markdown = metadata ? contents.slice(metadata[0].length) : contents
   const title = heading(markdown) || (metadata && Buffer.from(metadata[1], 'base64url').toString()) || id
@@ -57,7 +71,7 @@ export async function listMaterials(dir) {
 }
 
 /** @returns {Promise<MaterialSummary>} */
-export async function saveMaterial(dir, {id = randomUUID(), title, markdown}) {
+export async function saveMaterial(dir, {id = randomUUID(), title, markdown, updatedAt}) {
   const file = materialPath(dir, id)
   if (typeof markdown !== 'string' || !markdown.trim()) throw new RequestError('教材の本文を入力してください。')
   const first = heading(markdown)
@@ -66,13 +80,27 @@ export async function saveMaterial(dir, {id = randomUUID(), title, markdown}) {
   const prefix = first && !titleComment.test(markdown) ? '' :
     `<!-- lean-web-title: ${Buffer.from(title).toString('base64url')} -->\n`
   await ensureDirectory(dir)
-  // Write beside the destination and rename, never follow an existing link on write.
+  // Keep the revision check and rename exclusive for each material.
+  const conflict = new RequestError('教材が変更されています。下書きをコピーしてから教材を再読み込みしてください。', 409)
+  if (saving.has(file)) throw conflict
+  saving.add(file)
   const tmp = join(dir, randomUUID() + '.tmp')
   try {
+    const current = await lstat(file).catch(error => {
+      if (error.code !== 'ENOENT') throw error
+    })
+    if ((current && !current.isFile()) || current?.mtime.toISOString() !== updatedAt) throw conflict
     await writeFile(tmp, prefix + markdown, {flag: 'wx'})
+    let {mtime} = await lstat(tmp)
+    // ISO revisions must advance even for two saves within a millisecond.
+    if (current && mtime <= current.mtime) {
+      await utimes(tmp, mtime, new Date(current.mtime.getTime() + 1))
+      mtime = (await lstat(tmp)).mtime
+    }
     await rename(tmp, file)
+    return {id, title, updatedAt: mtime.toISOString()}
   } finally {
+    saving.delete(file)
     await rm(tmp, {force: true})
   }
-  return {id, title, updatedAt: (await lstat(file)).mtime.toISOString()}
 }

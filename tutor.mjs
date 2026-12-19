@@ -5,6 +5,7 @@ import {mkdtempDisposable} from 'node:fs/promises'
 import {createServer} from 'node:http'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {createInterface} from 'node:readline'
 import {buffer} from 'node:stream/consumers'
 import {setTimeout as delay} from 'node:timers/promises'
 import {extract} from './extract.mjs'
@@ -14,6 +15,8 @@ import {serveStatic} from './serve.mjs'
 const SIZE_ERROR = {error: '質問と検査結果を合わせて 1 MiB 以内にしてください。'}
 const MAX_BACKENDS = 2
 let activeBackends = 0
+const MAX_EXTRACTS = 2
+let activeExtracts = 0
 const MOCK_ANSWER = '等式の両辺が同じなので、反射律を使えます。\n```lean\nrfl\n```'
 const MOCK_CONSULT = [
   '等式を使って反射律を学びましょう。', '```markdown', '# 反射律の練習', '',
@@ -80,6 +83,35 @@ export function buildPrompt(packet) {
   ].join('\n')
 }
 
+function readAgy(stream, onDelta) {
+  let result
+  let sent = ''
+  createInterface({input: stream, crlfDelay: Infinity}).on('line', line => {
+    let event
+    try { event = JSON.parse(line) } catch { return }
+    if (event?.event === 'result') {
+      result = event.result
+    } else if (onDelta && !result) {
+      const text = event?.delta?.text ?? event?.delta ??
+        (event?.event === 'delta' || event?.event === 'text' ? event.text : undefined)
+      if (typeof text === 'string' && text) {
+        sent += text
+        onDelta(text)
+      }
+    }
+  })
+  return code => {
+    if (result?.error || result?.status === 'ERROR') {
+      return {error: result.error?.message || result.error || 'エラーが発生しました。'}
+    }
+    const response = typeof result?.response === 'string' ? result.response : ''
+    if (code === 0 && response.startsWith(sent) && response.length > sent.length) {
+      onDelta?.(response.slice(sent.length))
+    }
+    return {stdout: response.trim()}
+  }
+}
+
 /** @param {'claude' | 'agy'} backend
  *  @param {string} prompt
  *  @param {typeof nodeSpawn} spawn
@@ -91,35 +123,49 @@ async function runBackend(backend, prompt, spawn, onDelta, signal) {
   await using tmp = agy ? await mkdtempDisposable(join(tmpdir(), 'lean-web-agy-')) : null
   signal?.throwIfAborted()
   const args = agy
-    ? ['-p', prompt, '--mode', 'plan', '--sandbox', '--disable-slash-commands', '--output-format', 'text']
+    ? ['--mode', 'plan', '--sandbox', '--disable-slash-commands',
+      '--input-format', 'stream-json', '--output-format', 'stream-json']
     : ['-p', '--tools', '', '--strict-mcp-config', '--no-session-persistence']
-  const child = spawn(backend, args, {
-    timeout: 180_000, killSignal: 'SIGKILL', cwd: tmp?.path,
-  })
+  const child = spawn(backend, args, {cwd: tmp?.path})
   child.stdin.on('error', () => {})
-  child.stdin.end(agy ? undefined : prompt)
+  child.stdin.end(agy ? JSON.stringify({
+    type: 'user', message: {role: 'user', content: [{type: 'text', text: prompt}]},
+  }) + '\n' : prompt)
   let stdout = ''
   let stderr = ''
   child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk })
-  child.stdout.setEncoding('utf8').on('data', chunk => {
+  const agyResult = agy && readAgy(child.stdout, onDelta)
+  if (!agy) child.stdout.setEncoding('utf8').on('data', chunk => {
     stdout += chunk
     onDelta?.(chunk)
   })
   let forceKill
-  function abort() {
-    child.kill('SIGTERM')
-    forceKill = setTimeout(() => child.kill('SIGKILL'), 500).unref()
+  function stop(killSignal) {
+    child.kill(killSignal)
     // A descendant may hold a pipe open even after the CLI exits.
     child.stdin.destroy()
     child.stdout.destroy()
     child.stderr.destroy()
   }
+  function abort() {
+    stop('SIGTERM')
+    forceKill = setTimeout(() => child.kill('SIGKILL'), 500).unref()
+  }
+  const expired = Promise.withResolvers()
+  const deadline = setTimeout(() => {
+    expired.resolve()
+    stop('SIGKILL')
+  }, 180_000)
   signal?.addEventListener('abort', abort, {once: true})
   try {
-    const [code, exitSignal] = await once(child, 'close')
+    const exit = await Promise.race([once(child, 'close'), expired.promise])
     signal?.throwIfAborted()
-    return {code, signal: exitSignal, stdout: stdout.trim(), stderr: stderr.trim(), timedOut: child.killed}
+    if (!exit) return {timedOut: true}
+    const [code, exitSignal] = exit
+    const output = agy ? agyResult(code) : {stdout: stdout.trim()}
+    return {code, signal: exitSignal, stderr: stderr.trim(), ...output}
   } finally {
+    clearTimeout(deadline)
     clearTimeout(forceKill)
     signal?.removeEventListener('abort', abort)
   }
@@ -157,8 +203,8 @@ export async function ask(packet, spawn = nodeSpawn, onDelta, signal) {
     activeBackends--
   }
   if (result.timedOut) throw new Error(label + ' の応答が 180 秒でタイムアウトしました。')
-  if (result.code !== 0) {
-    const reason = result.stderr || result.stdout || result.signal || `終了コード ${result.code}`
+  if (result.error || result.code !== 0) {
+    const reason = result.error || result.stderr || result.stdout || result.signal || `終了コード ${result.code}`
     throw new Error(label + ' の呼び出しに失敗しました。' + reason)
   }
   if (!result.stdout) throw new Error(label + ' から回答がありませんでした。')
@@ -192,14 +238,34 @@ async function readBody(req, binary = false) {
   }
 }
 
-async function handleTutor(req, res, spawn) {
+function disconnectSignal(res) {
   const controller = new AbortController()
   res.once('close', () => {
     if (!res.writableFinished) controller.abort()
   })
+  return controller.signal
+}
+
+async function handleExtract(req, res, dir, query) {
+  if (activeExtracts >= MAX_EXTRACTS) {
+    req.resume()
+    throw new RequestError(`同時に読み込める資料は ${MAX_EXTRACTS} 件までです。しばらく待ってから再送してください。`, 429)
+  }
+  activeExtracts++
+  try {
+    const signal = disconnectSignal(res)
+    const name = new URLSearchParams(query).get('name') ?? ''
+    return reply(res, 200, await extract(dir, name, await readBody(req, true), signal))
+  } finally {
+    activeExtracts--
+  }
+}
+
+async function handleTutor(req, res, spawn) {
+  const signal = disconnectSignal(res)
   const packet = await readBody(req)
   if (packet?.stream !== true) {
-    return reply(res, 200, {answer: await ask(packet, spawn, undefined, controller.signal)})
+    return reply(res, 200, {answer: await ask(packet, spawn, undefined, signal)})
   }
   // Delay the 200 until the first event so a full backend can still return 429.
   /** @param {{type: 'delta', text: string} | {type: 'done'} | {type: 'error', error: string}} event */
@@ -212,7 +278,7 @@ async function handleTutor(req, res, spawn) {
     res.write(JSON.stringify(event) + '\n')
   }
   try {
-    await ask(packet, spawn, text => send({type: 'delta', text}), controller.signal)
+    await ask(packet, spawn, text => send({type: 'delta', text}), signal)
     send({type: 'done'})
   } catch (error) {
     if (error.status === 429) throw error
@@ -224,24 +290,20 @@ async function handleTutor(req, res, spawn) {
 async function route(req, res, {dist, dir, token, spawn}) {
   const [raw, query] = req.url.split('?')
   const path = raw.replace(/^\/lean-web\//, '/')
-  if (req.method === 'POST' && ['/tutor', '/materials', '/extract'].includes(path)) {
+  const readMaterials = req.method === 'GET' && (path === '/materials' || path.startsWith('/materials/'))
+  if (readMaterials || (req.method === 'POST' && ['/tutor', '/materials', '/extract'].includes(path))) {
     const supplied = Buffer.from(req.headers['x-lean-web-tutor-token'] ?? '')
     if (supplied.length !== token.length || !timingSafeEqual(supplied, token)) {
       return reply(res, 401, {error: '家庭教師のセッションが無効です。ページを再読み込みしてください。'})
     }
+    if (readMaterials) {
+      if (path === '/materials') return reply(res, 200, await listMaterials(dir))
+      return reply(res, 200, await getMaterial(dir, path.slice('/materials/'.length)))
+    }
     if (path === '/tutor') return handleTutor(req, res, spawn)
-    if (path === '/materials') {
-      const packet = await readBody(req)
-      return reply(res, 200, await saveMaterial(dir, packet ?? {}))
-    }
-    if (path === '/extract') {
-      const name = new URLSearchParams(query).get('name') ?? ''
-      return reply(res, 200, await extract(dir, name, await readBody(req, true)))
-    }
-  }
-  if (req.method === 'GET') {
-    if (path === '/materials') return reply(res, 200, await listMaterials(dir))
-    if (path.startsWith('/materials/')) return reply(res, 200, await getMaterial(dir, path.slice('/materials/'.length)))
+    if (path === '/extract') return handleExtract(req, res, dir, query)
+    const packet = await readBody(req)
+    return reply(res, 200, await saveMaterial(dir, packet ?? {}))
   }
   if (req.method === 'GET' || req.method === 'HEAD') {
     return serveStatic(req, res, dist, html =>

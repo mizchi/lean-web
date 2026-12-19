@@ -91,15 +91,14 @@ test('mock validates input and returns the fixed Lean block without starting the
   assert.equal(run.mock.callCount(), 0)
 })
 
-test('CLI receives the prompt on stdin, with tools disabled and a 180 second timeout', async t => {
+test('CLI receives the prompt on stdin with tools disabled', async t => {
   setMock(t, false)
   const run = t.mock.fn((command, args, options) =>
     spawn(process.execPath, ['-e', 'process.stdin.pipe(process.stdout)'], options))
   assert.equal(await ask(packet, run), buildPrompt(packet))
-  const [command, args, options] = run.mock.calls[0].arguments
+  const [command, args] = run.mock.calls[0].arguments
   assert.equal(command, 'claude')
   assert.deepEqual(args, ['-p', '--tools', '', '--strict-mcp-config', '--no-session-persistence'])
-  assert.equal(options.timeout, 180_000)
 })
 
 test('CLI trims answers and reports stderr, stdout or exit code on failure', async t => {
@@ -116,9 +115,31 @@ test('CLI trims answers and reports stderr, stdout or exit code on failure', asy
 test('CLI launch failure and timeout have separate messages', async t => {
   setMock(t, false)
   await assert.rejects(ask(packet, () => spawn('/missing/claude')), /claude を起動できませんでした。/)
-  const slow = (command, args, options) =>
-    spawn(process.execPath, ['-e', 'setTimeout(() => {}, 5000)'], {...options, timeout: 50})
-  await assert.rejects(ask(packet, slow), /Claude の応答が 180 秒でタイムアウトしました。/)
+  t.mock.timers.enable({apis: ['setTimeout']})
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 2000)'])
+  const pending = ask(packet, () => child)
+  await once(child, 'spawn')
+  t.mock.timers.tick(179_999)
+  assert.equal(child.killed, false)
+  t.mock.timers.tick(1)
+  await assert.rejects(pending, /Claude の応答が 180 秒でタイムアウトしました。/)
+  assert.equal(child.killed, true)
+})
+
+test('the 180 second deadline covers pipes held open after CLI exit', {timeout: 5000}, async t => {
+  setMock(t, false)
+  t.mock.timers.enable({apis: ['setTimeout']})
+  const child = spawn(process.execPath, ['-e', `
+    require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 2000)'],
+      {stdio: 'inherit'}).unref()
+    console.log('partial')
+  `])
+  const pending = ask(packet, () => child)
+  await once(child, 'exit')
+  assert.equal(child.stdout.destroyed, false)
+  t.mock.timers.tick(180_000)
+  await assert.rejects(pending, /180 秒でタイムアウト/)
+  assert.ok(child.stdout.destroyed && child.stderr.destroyed)
 })
 
 test('abort stops the CLI, escalating if it ignores SIGTERM', {timeout: 5000}, async t => {
@@ -313,17 +334,54 @@ test('streaming returns multiple deltas followed by done, or a terminal error', 
   assert.match(failure.error, /claude.*agy/)
 })
 
-test('agy runs in a disposable workspace with the prompt as the print argument', async t => {
+test('agy receives a large NDJSON prompt only on stdin and returns the final response', async t => {
   setMock(t, false)
+  const input = {...packet, backend: 'agy', excerpt: 'x'.repeat(150_000)}
   const run = t.mock.fn((command, args, options) =>
-    spawn(process.execPath, ['-e', 'console.log(process.cwd())'], options))
-  const cwd = await ask({...packet, backend: 'agy'}, run)
+    spawn(process.execPath, ['-e', `
+      const stdin = require('node:fs').readFileSync(0, 'utf8')
+      const response = JSON.stringify({cwd: process.cwd(), stdin})
+      console.log(JSON.stringify({event: 'init'}))
+      process.stdout.write(JSON.stringify({event: 'result', result: {status: 'SUCCESS', response}}))
+    `], options))
+  const chunks = []
+  const answer = await ask(input, run, text => chunks.push(text))
   const [command, args, options] = run.mock.calls[0].arguments
   assert.equal(command, 'agy')
-  assert.deepEqual(args, ['-p', buildPrompt(packet), '--mode', 'plan', '--sandbox', '--disable-slash-commands', '--output-format', 'text'])
+  assert.ok(!args.some(arg => arg.includes(input.excerpt)))
+  assert.deepEqual(args, ['--mode', 'plan', '--sandbox', '--disable-slash-commands',
+    '--input-format', 'stream-json', '--output-format', 'stream-json'])
+  assert.deepEqual(chunks, [answer])
+  const {cwd, stdin} = JSON.parse(answer)
+  assert.match(stdin, /^[^\n]+\n$/)
+  assert.deepEqual(JSON.parse(stdin), {
+    type: 'user', message: {role: 'user', content: [{type: 'text', text: buildPrompt(input)}]},
+  })
   assert.notEqual(cwd, process.cwd())
-  assert.equal(options.timeout, 180_000)
   assert.throws(() => realpathSync(options.cwd), {code: 'ENOENT'})
+})
+
+test('agy streams only the missing suffix of a partially delivered result', async t => {
+  setMock(t, false)
+  const run = () => spawn(process.execPath, ['-e', `
+    console.log(JSON.stringify({event: 'delta', text: '証明'}))
+    console.log(JSON.stringify({event: 'result', result: {status: 'SUCCESS', response: '証明です'}}))
+  `])
+  const chunks = []
+  assert.equal(await ask({...packet, backend: 'agy'}, run, text => chunks.push(text)), '証明です')
+  assert.deepEqual(chunks, ['証明', 'です'])
+})
+
+test('agy result errors are failures even on exit zero and take precedence over stderr', async t => {
+  setMock(t, false)
+  for (const code of [0, 1]) {
+    const run = () => spawn(process.execPath, ['-e', `
+      console.error('other')
+      console.log(JSON.stringify({event: 'result', result: {status: 'ERROR', response: '', error: '認証が必要です'}}))
+      process.exitCode = ${code}
+    `])
+    await assert.rejects(ask({...packet, backend: 'agy'}, run), /agy の呼び出しに失敗しました。認証が必要です/)
+  }
 })
 
 test('prompts include bounded study material, consultation draft and selected source', async () => {
@@ -344,10 +402,11 @@ test('prompts include bounded study material, consultation draft and selected so
 test('CLI streaming keeps split UTF-8 characters and reports a later nonzero exit', async t => {
   setMock(t, false)
   const run = (_command, _args, options) => spawn(process.execPath, ['-e', `
-    const bytes = Buffer.from('証明')
-    process.stdout.write(bytes.subarray(0, 4))
+    const bytes = Buffer.from(JSON.stringify({event: 'delta', delta: {text: '証明'}}) + '\\n')
+    const split = bytes.indexOf('明') + 1
+    process.stdout.write(bytes.subarray(0, split))
     setTimeout(() => {
-      process.stdout.write(bytes.subarray(4))
+      process.stdout.write(bytes.subarray(split))
       console.error('認証が必要です')
       process.exitCode = 1
     }, 30)

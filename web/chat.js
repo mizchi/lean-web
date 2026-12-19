@@ -23,16 +23,14 @@ export function message(log, who, text = '') {
 
 export async function chat(log, packet) {
   const response = await post('tutor', {...packet, stream: true})
-  const body = message(log, '家庭教師')
   if (!response.headers.get('content-type')?.includes('application/x-ndjson')) {
     const {answer} = await readJSON(response)
-    if (!answer) throw new Error('回答を取得できませんでした。')
-    body.textContent = answer
-    return body
+    if (typeof answer !== 'string' || !answer.trim()) throw new Error('回答を取得できませんでした。')
+    return message(log, '家庭教師', answer)
   }
 
+  let body
   const text = document.createTextNode('')
-  body.append(text)
   let pending = ''
   for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
     const lines = (pending + chunk).split('\n')
@@ -41,8 +39,15 @@ export async function chat(log, packet) {
       if (!line.trim()) continue
       const event = JSON.parse(line)
       if (event.type === 'error') throw new Error(event.error)
-      if (event.type === 'done') return body
-      if (event.type === 'delta') {
+      if (event.type === 'done') {
+        if (!body) throw new Error('回答を取得できませんでした。')
+        return body
+      }
+      if (event.type === 'delta' && event.text) {
+        if (!body) {
+          body = message(log, '家庭教師')
+          body.append(text)
+        }
         text.appendData(event.text)
         log.scrollTop = log.scrollHeight
       }

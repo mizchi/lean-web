@@ -14,13 +14,17 @@ export async function tutorHeaders(origin) {
   return {'X-Lean-Web-Tutor-Token': token}
 }
 
-export function epubFixture(body = '第一章 &amp; &#x4E8C; &lt;Lean&gt;') {
+export function epubFixture(body = '第一章 &amp; &#x4E8C; &lt;Lean&gt;', spine = ['two', 'ten']) {
+  const opf = spine ? `<package><manifest>
+    <item id="ten" href="text/chapter10.html"/>
+    <item href='text/chapter2%20intro.xhtml#start' id='two'/>
+    </manifest><spine>${spine.map(id => `<itemref idref="${id}"/>`).join('')}</spine></package>` : '<broken/>'
   return Buffer.from(zipSync({
     mimetype: strToU8('application/epub+zip'),
-    'META-INF/container.xml': strToU8('<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>'),
-    'book.opf': strToU8('<package><manifest><item id="one" href="1.xhtml"/><item id="two" href="2.html"/></manifest><spine><itemref idref="one"/><itemref idref="two"/></spine></package>'),
-    '2.html': strToU8('<p>続き</p>'),
-    '1.xhtml': strToU8('<html><style>hidden</style><body><h1>' + body + '</h1></body></html>'),
+    'META-INF/container.xml': strToU8('<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>'),
+    'OPS/book.opf': strToU8(opf),
+    'OPS/text/chapter10.html': strToU8('<p>続き</p>'),
+    'OPS/text/chapter2 intro.xhtml': strToU8('<html><style>hidden</style><body><h1>' + body + '</h1></body></html>'),
     'cover.jpg': strToU8('hidden'),
   }))
 }

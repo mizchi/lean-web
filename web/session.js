@@ -2,9 +2,17 @@ const token = document.querySelector('meta[name="lean-web-tutor-token"]')?.conte
 export const tutorAvailable = Boolean(token)
 export const tutorRequired = '家庭教師と教材を使うには、ローカルで just tutor を起動してください。'
 
-export function post(path, data) {
+function sessionHeaders() {
   if (!token) throw new Error(tutorRequired)
-  const headers = {'X-Lean-Web-Tutor-Token': token}
+  return {'X-Lean-Web-Tutor-Token': token}
+}
+
+export function get(path) {
+  return fetch(path, {mode: 'same-origin', redirect: 'error', headers: sessionHeaders()})
+}
+
+export function post(path, data) {
+  const headers = sessionHeaders()
   const file = data instanceof File
   if (!file) headers['Content-Type'] = 'application/json'
   return fetch(path, {

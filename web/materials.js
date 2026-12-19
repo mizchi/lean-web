@@ -1,12 +1,16 @@
 import {chat, message, readJSON} from './chat.js'
-import {post} from './session.js'
+import {get, post} from './session.js'
 
 // A Markdown draft may itself contain fenced Lean blocks.
 function latestDraft(answer) {
-  const start = [...answer.matchAll(/^ *`{3,}markdown[ \t]*\r?\n/gim)].at(-1)
-  if (!start) return ''
-  const body = answer.slice(start.index + start[0].length)
-  return body.match(/^([\s\S]*)\r?\n *`{3,}[ \t]*$/m)?.[1].trim() ?? ''
+  const lines = answer.split('\n')
+  let start = -1
+  let end = -1
+  for (const [i, line] of lines.entries()) {
+    if (/^ *`{3,}markdown[ \t]*\r?$/i.test(line)) start = i + 1
+    else if (/^ *`{3,}[ \t]*\r?$/.test(line)) end = i
+  }
+  return start >= 0 && end > start ? lines.slice(start, end).join('\n').trim() : ''
 }
 
 // Use only text nodes for user and model content, including raw HTML.
@@ -82,6 +86,7 @@ export function setupMaterials(load) {
   const compose = document.querySelector('#create-material')
   const history = []
   let current, source
+  let newDraft = ''
   let suggestion = ''
 
   backend.onchange = () => { tutorBackend.value = backend.value }
@@ -89,32 +94,45 @@ export function setupMaterials(load) {
 
   async function refresh() {
     try {
-      const {materials} = await readJSON(await fetch('materials'))
+      const {materials} = await readJSON(await get('materials'))
+      const selected = current?.id ?? list.value
       list.replaceChildren(new Option('教材を選択', ''))
       for (const {id, title} of materials) list.add(new Option(title, id))
-      if (current) list.value = current.id
+      if (materials.some(({id}) => id === selected)) list.value = selected
+      else if (selected) resetMaterial()
     } catch (error) {
       status.classList.remove('saved')
       status.textContent = error.message
     }
   }
 
-  list.onchange = async () => {
-    const id = list.value
+  function resetMaterial() {
+    if (current) draft.value = newDraft
     current = undefined
     view.hidden = true
-    compose.open = !id
+    compose.open = !list.value
+    save.disabled = Boolean(list.value)
+    save.textContent = '教材として保存'
+  }
+
+  list.onchange = async () => {
+    const id = list.value
+    resetMaterial()
     status.textContent = ''
     status.classList.remove('saved')
     if (!id) return
     try {
-      const material = await readJSON(await fetch('materials/' + id))
+      const material = await readJSON(await get('materials/' + id))
       if (id !== list.value) return
       current = material
+      newDraft = draft.value
+      draft.value = material.markdown
+      save.textContent = '教材を更新'
+      save.disabled = false
       renderMaterial(view, material, load)
       view.hidden = false
     } catch (error) {
-      status.textContent = error.message
+      if (id === list.value) status.textContent = error.message
     }
   }
 
@@ -183,20 +201,25 @@ export function setupMaterials(load) {
   }
 
   save.onclick = async () => {
-    save.disabled = true
+    list.disabled = save.disabled = true
     status.classList.remove('saved')
     try {
-      const {title} = await readJSON(await post('materials', {
-        markdown: draft.value, title: draft.value.split('\n')[0],
+      const markdown = draft.value
+      const saved = await readJSON(await post('materials', {
+        id: current?.id, updatedAt: current?.updatedAt, markdown, title: current?.title ?? markdown.split('\n', 1)[0],
       }))
-      status.textContent = '「' + title + '」を保存しました。'
+      if (current) {
+        current = {...saved, markdown}
+        renderMaterial(view, current, load)
+      }
+      status.textContent = '「' + saved.title + '」を保存しました。'
       status.classList.add('saved')
       await refresh()
-      list.focus()
     } catch (error) {
       status.textContent = error.message
     } finally {
-      save.disabled = false
+      list.disabled = save.disabled = false
+      if (status.classList.contains('saved')) list.focus()
     }
   }
   return {refresh, getMaterial: () => current?.markdown.slice(0, 4000).toWellFormed()}

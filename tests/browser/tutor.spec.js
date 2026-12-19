@@ -138,6 +138,34 @@ test('applying an old answer cannot overwrite a changed document', async ({page}
   expect(await page.evaluate(() => window.leanApp.editor.getValue())).toBe('#eval 2')
 })
 
+test('positioned #eval output stays in diagnostics and never becomes a goal', async ({page}) => {
+  const requests = await stubTutor(page, '確認しました')
+  for (const hasGoal of [true, false]) {
+    const source = '#eval "⊢ output"' + (hasGoal ? '\nexample : 1 = 1 := by skip' : '')
+    await page.evaluate(code => window.leanApp.openSource('Eval.lean', code), source)
+    await expect(page.locator('#output')).toContainText('⊢ output')
+    await page.locator('#question').fill('ゴールは？')
+    await page.locator('#send').click()
+    await expect(page.locator('#send')).toBeEnabled()
+    const {diagnostics, goal} = requests.at(-1).postDataJSON()
+    expect(diagnostics).toContainEqual(expect.objectContaining({
+      severity: 'information', line: 1, text: expect.stringContaining('⊢ output'),
+    }))
+    expect(goal).toEqual(hasGoal ? expect.stringContaining('⊢ 1 = 1') : null)
+  }
+})
+
+test('a rejected question shows only the question and the error', async ({page}) => {
+  await page.context().route('**/lean-web/tutor', route =>
+    route.fulfill({status: 429, json: {error: '混雑しています'}}))
+  await page.goto('./')
+  await expect(page.locator('#open-file')).toBeEnabled()
+  await page.locator('#question').fill('教えて')
+  await page.locator('#send').click()
+  await expect(page.locator('#messages')).toContainText('混雑しています', {timeout: 5000})
+  await expect(page.locator('#messages strong')).toHaveText(['あなた · L1', '送信エラー'], {timeout: 2000})
+})
+
 test('a failed stream preserves the question and never enables a partial suggestion', async ({page}) => {
   const events = [
     {type: 'delta', text: '```lean\nrfl\n```'},
@@ -153,6 +181,7 @@ test('a failed stream preserves the question and never enables a partial suggest
   await page.locator('#question').fill('教えて')
   await page.locator('#send').click()
   await expect(page.locator('#messages')).toContainText(/送信エラー.*ログインしてください/, {timeout: 5000})
+  await expect(page.locator('#messages')).toContainText('rfl')
   await expect(page.locator('#question')).toHaveValue('教えて')
   await expect(page.locator('#apply')).toBeHidden()
 })
