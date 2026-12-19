@@ -1,4 +1,18 @@
+import assert from 'node:assert/strict'
+import {join} from 'node:path'
 import {zipSync, strToU8} from 'fflate'
+
+// Test the proxy independently of the WASM build.
+export const web = join(import.meta.dirname, '../web')
+
+export async function tutorHeaders(origin) {
+  const page = await fetch(origin + '/')
+  assert.equal(page.status, 200)
+  assert.equal(page.headers.get('cache-control'), 'no-store')
+  const token = (await page.text()).match(/<meta name="lean-web-tutor-token" content="([a-f0-9]{64})">/)?.[1]
+  assert.ok(token)
+  return {'X-Lean-Web-Tutor-Token': token}
+}
 
 export function epubFixture(body = '第一章 &amp; &#x4E8C; &lt;Lean&gt;') {
   return Buffer.from(zipSync({

@@ -1,5 +1,5 @@
 import {createReadStream} from 'node:fs'
-import {realpath, stat} from 'node:fs/promises'
+import {readFile, realpath, stat} from 'node:fs/promises'
 import {createServer} from 'node:http'
 import {extname, join, sep} from 'node:path'
 import {pipeline} from 'node:stream/promises'
@@ -16,7 +16,7 @@ const MIME = {
   '.txt': 'text/plain; charset=utf-8',
 }
 
-export async function serveStatic(req, res, dist = DIST) {
+export async function serveStatic(req, res, dist = DIST, transformHtml) {
   try {
     const [rawPath] = req.url.split('?', 1)
     const pathname = decodeURIComponent(rawPath)
@@ -30,6 +30,13 @@ export async function serveStatic(req, res, dist = DIST) {
       return res.writeHead(301, {Location: rawPath + '/' + query}).end()
     }
     if (!info.isFile()) return res.writeHead(404).end()
+    if (transformHtml && extname(file) === '.html') {
+      const html = transformHtml(await readFile(file, 'utf8'))
+      res.writeHead(200, {
+        'Content-Type': MIME['.html'], 'Content-Length': Buffer.byteLength(html), 'Cache-Control': 'no-store',
+      })
+      return res.end(req.method === 'HEAD' ? undefined : html)
+    }
     res.writeHead(200, {
       'Content-Type': MIME[extname(file)] ?? 'application/octet-stream',
       'Content-Length': info.size,

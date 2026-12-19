@@ -1,19 +1,19 @@
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
 import {once} from 'node:events'
-import {mkdtempDisposableSync, readFileSync, symlinkSync, writeFileSync} from 'node:fs'
+import {existsSync, mkdtempDisposableSync, readFileSync, symlinkSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {test} from 'node:test'
 import {createTutorServer} from '../tutor.mjs'
-import {epubFixture, pdfFixture} from './fixtures.mjs'
+import {epubFixture, pdfFixture, tutorHeaders, web} from './fixtures.mjs'
 
 async function setup(t) {
   const tmp = mkdtempDisposableSync(join(tmpdir(), 'lean-web-'))
   const dir = join(tmp.path, 'materials')
   const previous = process.env.LEAN_WEB_MATERIALS_DIR
   process.env.LEAN_WEB_MATERIALS_DIR = dir
-  const server = createTutorServer()
+  const server = createTutorServer(web)
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => {
@@ -22,11 +22,25 @@ async function setup(t) {
     else process.env.LEAN_WEB_MATERIALS_DIR = previous
     tmp.remove()
   })
-  const request = (path, body) => fetch('http://127.0.0.1:' + server.address().port + path,
-    !body ? {} : Buffer.isBuffer(body) ? {method: 'POST', body} :
-      {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})
+  const origin = 'http://127.0.0.1:' + server.address().port
+  const session = await tutorHeaders(origin)
+  const request = (path, body, headers = session) => fetch(origin + path,
+    !body ? {} : Buffer.isBuffer(body) ? {method: 'POST', body, headers} :
+      {method: 'POST', headers: {...headers, 'Content-Type': 'application/json'}, body: JSON.stringify(body)})
   return {dir, request}
 }
+
+test('unauthorized uploads and saves never create the materials directory', async t => {
+  const {dir, request} = await setup(t)
+  for (const headers of [{}, {'X-Lean-Web-Tutor-Token': '0'.repeat(64)}]) {
+    for (const [path, body] of [['/materials', {markdown: '# Test'}], ['/lean-web/extract?name=x.epub', epubFixture()]]) {
+      const response = await request(path, body, headers)
+      assert.equal(response.status, 401)
+      assert.ok((await response.json()).error)
+    }
+  }
+  assert.equal(existsSync(dir), false)
+})
 
 test('save, list newest first, open and update Markdown on disk', async t => {
   const {dir, request} = await setup(t)

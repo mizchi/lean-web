@@ -1,6 +1,8 @@
+import {post, tutorRequired} from './session.js'
+
 export async function readJSON(response) {
   if (!response.headers.get('content-type')?.includes('application/json')) {
-    throw new Error('家庭教師と教材を使うには、ローカルで just tutor を起動してください。')
+    throw new Error(tutorRequired)
   }
   const data = await response.json()
   if (!response.ok || data.error) throw new Error(data.error || '通信に失敗しました。')
@@ -20,10 +22,7 @@ export function message(log, who, text = '') {
 }
 
 export async function chat(log, packet) {
-  const response = await fetch('tutor', {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({...packet, stream: true}),
-  })
+  const response = await post('tutor', {...packet, stream: true})
   const body = message(log, '家庭教師')
   if (!response.headers.get('content-type')?.includes('application/x-ndjson')) {
     const {answer} = await readJSON(response)

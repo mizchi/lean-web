@@ -16,10 +16,17 @@ jobs:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
-          node-version: 24
+          node-version: 24.4.0
           package-manager-cache: false
       - uses: pnpm/action-setup@v4
       - run: pnpm install --frozen-lockfile
+      # lean.cau.li returned 403 on Actions. build.mjs verifies the assembled SHA-256.
+      - name: Restore the Init snapshot from a pinned Pages build
+        run: |
+          mkdir -p .cache
+          curl --fail-early -fsSL --retry 3 -o '.cache/init-#1.gz.bin' \
+            'https://raw.githubusercontent.com/mizchi/lean-web/b4188b5f7398b639cc9bc21cdccb7a3678b06df8/runtime/init-[0-14].gz.bin'
+          gzip -dc .cache/init-{0..14}.gz.bin > .cache/init.snap
       - name: Link Lean WASM and build the static site
         run: bash scripts/build-wasm.sh
       - run: pnpm exec playwright install --with-deps chromium

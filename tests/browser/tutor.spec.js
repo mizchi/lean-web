@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test'
 
+test.use({baseURL: 'http://127.0.0.1:4200/lean-web/'})
+
 async function stubTutor(page, answer) {
   const requests = []
   const respond = route => {
@@ -7,7 +9,7 @@ async function stubTutor(page, answer) {
     return route.fulfill({json: {answer}})
   }
   await page.route('**/lean-web/tutor', respond)
-  // The COI service worker forwards requests on static hosts. Only context routes see those.
+  // The COI service worker forwards requests. Only context routes see those.
   await page.context().route('**/lean-web/tutor', respond)
   await page.goto('./')
   await expect(page.locator('#open-file')).toBeEnabled()
@@ -41,6 +43,8 @@ test('ask about the nearest Lean goal, apply the last suggestion and undo', asyn
   await expect(page.getByRole('log')).toContainText('反射律を使います。', {timeout: 5000})
   expect(requests).toHaveLength(1)
   expect(requests[0].method()).toBe('POST')
+  const token = await page.locator('meta[name="lean-web-tutor-token"]').getAttribute('content')
+  expect(Boolean(token && requests[0].headers()['x-lean-web-tutor-token'] === token)).toBe(true)
   const packet = requests[0].postDataJSON()
   expect(packet).toMatchObject({
     filename: 'Goals.lean', cursor: {line: 5, column: 7}, selection: 'skip',
@@ -52,6 +56,7 @@ test('ask about the nearest Lean goal, apply the last suggestion and undo', asyn
     severity: 'error', line: 1, column: expect.any(Number), text: expect.stringContaining('⊢ n = n'),
   })
   await expect(line).toHaveText('skip')
+  await page.evaluate(() => window.leanApp.editor.setPosition({lineNumber: 1, column: 1}))
   await apply.click()
   await expect(line).toHaveText('rfl')
   await expect(output).toContainText('⊢ n = n')
@@ -91,11 +96,46 @@ test('dictation edits the question only and a suggestion can be inserted at the 
   expect(requests).toHaveLength(0)
   await page.getByLabel('ヒントの段階').selectOption('L3')
   await page.getByRole('button', {name: '送信'}).click()
+  await expect(page.locator('#apply')).toBeVisible({timeout: 5000})
+  await page.evaluate(() => window.leanApp.editor.setPosition({lineNumber: 1, column: 1}))
   await page.getByRole('button', {name: 'エディタに適用'}).click({timeout: 5000})
   expect(requests[0].postDataJSON().selection).toBe('')
   expect(await page.evaluate(() => window.leanApp.editor.getValue())).toBe('example : 1 = 1 := by rfl')
   await expect(page.locator('#status')).toHaveText('成功')
   expect(await page.evaluate(() => document.body.scrollWidth)).toBe(375)
+})
+
+test('editing clears stale diagnostics before asking, even during the debounce', async ({page}) => {
+  const requests = await stubTutor(page, '```lean\nrfl\n```')
+  await page.evaluate(() => window.leanApp.editor.setValue('example : 1 = 1 := by skip'))
+  await expect(page.locator('#output')).toContainText('⊢ 1 = 1')
+  await expect(page.locator('#source .squiggly-error').first()).toBeVisible()
+  await page.locator('#question').fill('コードを見せて')
+  await page.locator('#hint-level').selectOption('L4')
+  const output = await page.evaluate(() => {
+    const {editor} = window.leanApp
+    editor.setValue('example : 2 = 2 := by   ')
+    editor.setSelection({startLineNumber: 1, startColumn: 22, endLineNumber: 1, endColumn: 25})
+    document.querySelector('#ask').requestSubmit()
+    return document.querySelector('#output').textContent
+  })
+  expect(output).toBe('')
+  await expect(page.locator('#source .squiggly-error')).toHaveCount(0)
+  await expect(page.locator('#apply')).toBeVisible({timeout: 5000})
+  expect(requests[0].postDataJSON()).toMatchObject({goal: null, diagnostics: [], selection: '   '})
+  await page.locator('#apply').click()
+  expect(await page.evaluate(() => window.leanApp.editor.getValue())).toBe('example : 2 = 2 := by   rfl')
+})
+
+test('applying an old answer cannot overwrite a changed document', async ({page}) => {
+  await stubTutor(page, '```lean\nrfl\n```')
+  await page.locator('#question').fill('コードを見せて')
+  await page.locator('#send').click()
+  await expect(page.locator('#apply')).toBeVisible({timeout: 5000})
+  await page.evaluate(() => window.leanApp.editor.setValue('#eval 2'))
+  await page.locator('#apply').click()
+  await expect(page.locator('#messages')).toContainText('質問後にコードが変わりました')
+  expect(await page.evaluate(() => window.leanApp.editor.getValue())).toBe('#eval 2')
 })
 
 test('a failed stream preserves the question and never enables a partial suggestion', async ({page}) => {

@@ -3,6 +3,9 @@
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.23.0",
+  "engines": {
+    "node": ">=24.4.0"
+  },
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "playwright test"

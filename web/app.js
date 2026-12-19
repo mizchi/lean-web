@@ -1,6 +1,7 @@
 import {createEditor, marker, setMarkers} from './editor.js'
 import {setupTutor} from './tutor.js'
 import {setupMaterials} from './materials.js'
+import {tutorAvailable, tutorRequired} from './session.js'
 
 const editor = createEditor(document.querySelector('#source'))
 const run = document.querySelector('#run')
@@ -174,17 +175,28 @@ function setupPanes() {
   const single = matchMedia('(max-width: 1100px)')
   const tutor = document.querySelector('#tutor')
   const materials = document.querySelector('#materials')
-  const {getMaterial, refresh} = setupMaterials((name, doc) => {
-    openSource(name, doc)
-    editor.focus()
-  })
-  const stopMic = setupTutor(editor, () => ({...tutorContext(), material: getMaterial()}))
+  let stopMic, refresh
+  if (tutorAvailable) {
+    const study = setupMaterials((name, doc) => {
+      openSource(name, doc)
+      editor.focus()
+    })
+    refresh = study.refresh
+    stopMic = setupTutor(editor, () => ({...tutorContext(), material: study.getMaterial()}))
+  } else {
+    for (const control of document.querySelectorAll('.pane :is(select, textarea, input, button:not(.close))')) {
+      control.disabled = true
+    }
+    document.querySelector('#messages').textContent = tutorRequired
+    document.querySelector('#create-material').open = false
+    document.querySelector('#material-status').textContent = tutorRequired
+  }
 
   function setOpen(pane, open) {
     pane.hidden = !open
     document.querySelector('#toggle-' + pane.id).setAttribute('aria-expanded', String(open))
     if (pane === tutor && !open) stopMic?.()
-    if (pane === materials && open) refresh()
+    if (pane === materials && open) refresh?.()
   }
   for (const pane of [tutor, materials]) {
     const toggle = document.querySelector('#toggle-' + pane.id)
@@ -193,6 +205,7 @@ function setupPanes() {
       if (pane.hidden && single.matches) setOpen(pane === tutor ? materials : tutor, false)
       setOpen(pane, pane.hidden)
       if (pane.hidden) editor.focus()
+      else if (!tutorAvailable) pane.querySelector('.close').focus()
       else pane.querySelector(pane === tutor ? 'textarea' : '#material-list').focus()
     }
     document.querySelector('#close-' + pane.id).onclick = toggle.onclick

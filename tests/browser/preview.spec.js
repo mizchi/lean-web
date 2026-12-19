@@ -2,6 +2,27 @@ import { test, expect } from '@playwright/test'
 
 const edit = (page, source) => page.evaluate(code => window.leanApp.editor.setValue(code), source)
 
+test('static hosting disables tutor and material submissions and sends no POSTs', async ({page}) => {
+  const posts = []
+  page.context().on('request', request => {
+    if (request.method() === 'POST') posts.push(request.url())
+  })
+  await page.goto('./')
+  await expect(page.locator('#open-file')).toBeEnabled()
+  await expect(page.locator('meta[name="lean-web-tutor-token"]')).toHaveCount(0)
+  await expect(page.locator('#messages')).toContainText('just tutor', {timeout: 5000})
+  await page.locator('#toggle-materials').click()
+  await expect(page.locator('#materials')).toContainText('just tutor')
+  for (const id of ['send', 'question', 'mic', 'consult-send', 'consult-question', 'save-material', 'source-file']) {
+    await expect(page.locator('#' + id)).toBeDisabled()
+  }
+  await page.evaluate(() => {
+    for (const id of ['send', 'consult-send', 'save-material']) document.getElementById(id).click()
+  })
+  await expect(page.locator('#output')).toContainText('21')
+  expect(posts).toEqual([])
+})
+
 test('Lean tokens are colored inside the editable source', async ({page}) => {
   await page.goto('./')
   const editor = page.locator('#source .view-lines')

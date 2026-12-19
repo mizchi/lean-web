@@ -69,7 +69,6 @@ export function setupTutor(editor, getContext) {
   const level = document.querySelector('#hint-level')
   const send = document.querySelector('#send')
   const apply = document.querySelector('#apply')
-  let suggestion = ''
 
   const stopMic = setupMic(question, error => message(messages, '音声入力', error))
   document.querySelector('#ask').onsubmit = async event => {
@@ -78,6 +77,11 @@ export function setupTutor(editor, getContext) {
     if (!text || send.disabled) return
     stopMic?.()
     const packet = {...getContext(), question: text, hintLevel: level.value, backend: backend.value}
+    const version = editor.getModel().getVersionId()
+    const {lineNumber, column} = editor.getPosition()
+    const range = packet.selection.trim() ? editor.getSelection() : {
+      startLineNumber: lineNumber, startColumn: column, endLineNumber: lineNumber, endColumn: column,
+    }
     message(messages, 'あなた · ' + level.value, text)
     send.disabled = true
     send.textContent = '回答待ち…'
@@ -85,8 +89,19 @@ export function setupTutor(editor, getContext) {
     question.value = ''
     try {
       const entry = await chat(messages, packet)
-      suggestion = renderAnswer(entry, entry.textContent)
+      const suggestion = renderAnswer(entry, entry.textContent)
       apply.hidden = !suggestion.trim()
+      apply.onclick = () => {
+        apply.hidden = true
+        if (editor.getModel().getVersionId() !== version) {
+          message(messages, '適用できません', '質問後にコードが変わりました。もう一度質問してください。')
+          return
+        }
+        editor.pushUndoStop()
+        editor.executeEdits('tutor', [{range, text: suggestion}])
+        editor.pushUndoStop()
+        editor.focus()
+      }
       messages.scrollTop = messages.scrollHeight
     } catch (error) {
       message(messages, '送信エラー', error.message)
@@ -97,12 +112,5 @@ export function setupTutor(editor, getContext) {
     }
   }
 
-  apply.onclick = () => {
-    editor.pushUndoStop()
-    editor.executeEdits('tutor', [{range: editor.getSelection(), text: suggestion}])
-    editor.pushUndoStop()
-    editor.focus()
-    apply.hidden = true
-  }
   return stopMic
 }

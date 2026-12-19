@@ -1,4 +1,5 @@
 import {chat, message, readJSON} from './chat.js'
+import {post} from './session.js'
 
 // A Markdown draft may itself contain fenced Lean blocks.
 function latestDraft(answer) {
@@ -136,7 +137,7 @@ export function setupMaterials(load) {
     preview.textContent = '資料を読み込み中…'
     sourceFile.disabled = send.disabled = true
     try {
-      const response = await fetch('extract?name=' + encodeURIComponent(file.name), {method: 'POST', body: file})
+      const response = await post('extract?name=' + encodeURIComponent(file.name), file)
       source = await readJSON(response)
       const limit = source.truncated ? '（上限で切り捨て）' : ''
       preview.textContent = `${source.name} · ${source.chars} 文字${limit}\n${source.text.slice(0, 350)}`
@@ -185,9 +186,8 @@ export function setupMaterials(load) {
     save.disabled = true
     status.classList.remove('saved')
     try {
-      const {title} = await readJSON(await fetch('materials', {
-        method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({markdown: draft.value, title: draft.value.split('\n')[0]}),
+      const {title} = await readJSON(await post('materials', {
+        markdown: draft.value, title: draft.value.split('\n')[0],
       }))
       status.textContent = '「' + title + '」を保存しました。'
       status.classList.add('saved')
