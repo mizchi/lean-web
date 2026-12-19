@@ -97,11 +97,13 @@ async function readEpub(options) {
       if (!(error instanceof URIError || error instanceof RequestError)) throw error
     }
   }
-  if ((order?.length ?? files.size) > MAX_DOCUMENTS) {
+  const documents = order ?? [...files].filter(file => /\.x?html?$/i.test(file))
+  if (documents.length > MAX_DOCUMENTS) {
     throw new RequestError(`EPUB の本文は ${MAX_DOCUMENTS} ファイル以内にしてください。`, 413)
   }
+  if (!order) documents.sort()
   let text = ''
-  for (const file of order ?? [...files].sort()) {
+  for (const file of documents) {
     const body = await read(file, plainText)
     if (body) text += (text ? '\n\n' : '') + body
     if (text.length > MAX_CHARS) break

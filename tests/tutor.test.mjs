@@ -372,6 +372,24 @@ test('agy streams only the missing suffix of a partially delivered result', asyn
   assert.deepEqual(chunks, ['証明', 'です'])
 })
 
+test('agy replaces divergent deltas with the final answer before ending the stream', async t => {
+  setMock(t, false)
+  const run = () => spawn(process.execPath, ['-e', `
+    console.log(JSON.stringify({event: 'delta', text: '前置き'}))
+    console.log(JSON.stringify({event: 'result', result: {status: 'SUCCESS', response: '最終回答'}}))
+  `])
+  const origin = await listen(t, web, run)
+  const response = await fetch(origin + '/tutor', {
+    method: 'POST', headers: {...await tutorHeaders(origin), 'Content-Type': 'application/json'},
+    body: JSON.stringify({...packet, mode: 'consult', backend: 'agy', stream: true}),
+  })
+  assert.deepEqual((await response.text()).trim().split('\n').map(line => JSON.parse(line)), [
+    {type: 'delta', text: '前置き'},
+    {type: 'replace', text: '最終回答'},
+    {type: 'done'},
+  ])
+})
+
 test('agy result errors are failures even on exit zero and take precedence over stderr', async t => {
   setMock(t, false)
   for (const code of [0, 1]) {

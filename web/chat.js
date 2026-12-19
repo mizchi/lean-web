@@ -43,12 +43,13 @@ export async function chat(log, packet) {
         if (!body) throw new Error('回答を取得できませんでした。')
         return body
       }
-      if (event.type === 'delta' && event.text) {
+      if ((event.type === 'delta' || event.type === 'replace') && event.text) {
         if (!body) {
           body = message(log, '家庭教師')
           body.append(text)
         }
-        text.appendData(event.text)
+        if (event.type === 'replace') text.data = event.text
+        else text.appendData(event.text)
         log.scrollTop = log.scrollHeight
       }
     }

@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto'
-import {constants, lstat, mkdir, open, readdir, rename, rm, utimes, writeFile} from 'node:fs/promises'
+import {constants, lstat, mkdir, open, readdir, rename, rm} from 'node:fs/promises'
 import {join} from 'node:path'
 
 export class RequestError extends Error {
@@ -10,7 +10,6 @@ export class RequestError extends Error {
 }
 
 const validId = /^[a-zA-Z0-9_-]+$/
-const saving = new Set()
 
 function materialPath(dir, id) {
   if (typeof id !== 'string' || !validId.test(id)) throw new RequestError('教材 ID が不正です。')
@@ -80,27 +79,35 @@ export async function saveMaterial(dir, {id = randomUUID(), title, markdown, upd
   const prefix = first && !titleComment.test(markdown) ? '' :
     `<!-- lean-web-title: ${Buffer.from(title).toString('base64url')} -->\n`
   await ensureDirectory(dir)
-  // Keep the revision check and rename exclusive for each material.
   const conflict = new RequestError('教材が変更されています。下書きをコピーしてから教材を再読み込みしてください。', 409)
-  if (saving.has(file)) throw conflict
-  saving.add(file)
-  const tmp = join(dir, randomUUID() + '.tmp')
+  const inspect = () => lstat(file).catch(error => {
+    if (error.code !== 'ENOENT') throw error
+  })
+  const current = await inspect()
+  if ((current && !current.isFile()) || current?.mtime.toISOString() !== updatedAt) throw conflict
+
+  // Exclusive creation reserves this material across processes until rename consumes the temp file.
+  const tmp = file + '.tmp'
+  await using handle = await open(tmp, 'wx').catch(error => {
+    if (error.code === 'EEXIST') throw conflict
+    throw error
+  })
   try {
-    const current = await lstat(file).catch(error => {
-      if (error.code !== 'ENOENT') throw error
-    })
-    if ((current && !current.isFile()) || current?.mtime.toISOString() !== updatedAt) throw conflict
-    await writeFile(tmp, prefix + markdown, {flag: 'wx'})
-    let {mtime} = await lstat(tmp)
+    await handle.writeFile(prefix + markdown)
+    let {mtime} = await handle.stat()
     // ISO revisions must advance even for two saves within a millisecond.
     if (current && mtime <= current.mtime) {
-      await utimes(tmp, mtime, new Date(current.mtime.getTime() + 1))
-      mtime = (await lstat(tmp)).mtime
+      await handle.utimes(mtime, new Date(current.mtime.getTime() + 1))
+      mtime = (await handle.stat()).mtime
     }
+    // A previous writer may have published between inspect() and open().
+    const latest = await inspect()
+    if (current?.ino !== latest?.ino || current?.mtimeMs !== latest?.mtimeMs ||
+        current?.ctimeMs !== latest?.ctimeMs) throw conflict
     await rename(tmp, file)
     return {id, title, updatedAt: mtime.toISOString()}
-  } finally {
-    saving.delete(file)
+  } catch (error) {
     await rm(tmp, {force: true})
+    throw error
   }
 }

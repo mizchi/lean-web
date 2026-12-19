@@ -138,6 +138,20 @@ test('applying an old answer cannot overwrite a changed document', async ({page}
   expect(await page.evaluate(() => window.leanApp.editor.getValue())).toBe('#eval 2')
 })
 
+test('a failing rfl tactic sends its goal without an unsolved goals message', async ({page}) => {
+  const requests = await stubTutor(page, '確認しました')
+  await page.evaluate(() => window.leanApp.openSource('Rfl.lean', 'example (n : Nat) : n + 1 = 1 + n := by rfl'))
+  await expect(page.locator('#status')).toHaveText('失敗')
+  await page.locator('#question').fill('なぜ失敗した？')
+  await page.locator('#send').click()
+  await expect(page.locator('#send')).toBeEnabled()
+  const {diagnostics, goal} = requests[0].postDataJSON()
+  expect(diagnostics).toContainEqual(expect.objectContaining({
+    severity: 'error', text: expect.stringContaining('⊢ n + 1 = 1 + n'),
+  }))
+  expect(goal).toContain('⊢ n + 1 = 1 + n')
+})
+
 test('positioned #eval output stays in diagnostics and never becomes a goal', async ({page}) => {
   const requests = await stubTutor(page, '確認しました')
   for (const hasGoal of [true, false]) {

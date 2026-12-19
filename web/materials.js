@@ -86,6 +86,7 @@ export function setupMaterials(load) {
   const compose = document.querySelector('#create-material')
   const history = []
   let current, source
+  let selectionGeneration = 0
   let newDraft = ''
   let suggestion = ''
 
@@ -107,6 +108,7 @@ export function setupMaterials(load) {
   }
 
   function resetMaterial() {
+    selectionGeneration++
     if (current) draft.value = newDraft
     current = undefined
     view.hidden = true
@@ -118,12 +120,13 @@ export function setupMaterials(load) {
   list.onchange = async () => {
     const id = list.value
     resetMaterial()
+    const generation = selectionGeneration
     status.textContent = ''
     status.classList.remove('saved')
     if (!id) return
     try {
       const material = await readJSON(await get('materials/' + id))
-      if (id !== list.value) return
+      if (generation !== selectionGeneration) return
       current = material
       newDraft = draft.value
       draft.value = material.markdown
@@ -132,7 +135,7 @@ export function setupMaterials(load) {
       renderMaterial(view, material, load)
       view.hidden = false
     } catch (error) {
-      if (id === list.value) status.textContent = error.message
+      if (generation === selectionGeneration) status.textContent = error.message
     }
   }
 

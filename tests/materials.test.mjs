@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
-import {spawnSync} from 'node:child_process'
+import {spawn, spawnSync} from 'node:child_process'
 import {once} from 'node:events'
 import {existsSync, mkdtempDisposableSync, readFileSync, symlinkSync, utimesSync, writeFileSync} from 'node:fs'
 import {createServer} from 'node:net'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {test} from 'node:test'
+import {strToU8, zipSync} from 'fflate'
 import {createTutorServer} from '../tutor.mjs'
 import {epubFixture, pdfFixture, tutorHeaders, web} from './fixtures.mjs'
 
@@ -96,6 +97,38 @@ test('missing, stale and concurrent revisions cannot overwrite a material', asyn
   assert.deepEqual(await (await request('/materials/' + id)).json(), {...saved, markdown: '# ' + saved.title})
 })
 
+test('a second process cannot publish the same material revision', {timeout: 5000}, async t => {
+  const {dir, request} = await setup(t)
+  const base = await (await request('/materials', {markdown: '# 初版'})).json()
+  // Pause the other process at rename so the server races a fully prepared save.
+  const writer = spawn(process.execPath, ['--input-type=module', '-e', `
+    import {once} from 'node:events'
+    import fs from 'node:fs/promises'
+    import {syncBuiltinESMExports} from 'node:module'
+    import {saveMaterial} from './materials.mjs'
+    const rename = fs.rename
+    fs.rename = async (...args) => {
+      process.send('ready')
+      await once(process, 'message')
+      return rename(...args)
+    }
+    syncBuiltinESMExports()
+    await saveMaterial(process.argv[1], JSON.parse(process.argv[2]))
+  `, dir, JSON.stringify({...base, markdown: '# A'})], {
+    cwd: join(import.meta.dirname, '..'), stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+  })
+  t.after(() => writer.kill())
+  await once(writer, 'message')
+  const other = await request('/materials', {...base, markdown: '# B'})
+  const closed = once(writer, 'close')
+  writer.send('continue')
+  assert.deepEqual(await closed, [0, null])
+  assert.equal(other.status, 409)
+  const saved = await (await request('/materials/' + base.id)).json()
+  assert.equal(saved.markdown, '# A')
+  assert.notEqual(saved.updatedAt, base.updatedAt)
+})
+
 test('materials reject invalid ids, traversal, symlinks and oversized bodies', async t => {
   const {dir, request} = await setup(t)
   for (const id of ['../x', '', 1, 'a/b', 'a.b', 'a\\b', null]) {
@@ -140,6 +173,20 @@ test('EPUB follows the spine and falls back to filename order without a readable
     assert.equal((await (await upload(spine)).json()).text, expected)
   }
   assert.equal((await upload(Array(4097).fill('ten'))).status, 413)
+})
+
+test('EPUB fallback counts only body documents toward the 4096 limit', async t => {
+  const {request} = await setup(t)
+  const files = {'book.opf': strToU8('<package>metadata</package>')}
+  // Reach the text limit in the first chapter to avoid starting unzip 4096 times.
+  files['chapter0.xhtml'] = strToU8('本文' + 'a'.repeat(2_000_000))
+  for (let i = 1; i < 4096; i++) files['chapter' + i + '.xhtml'] = strToU8('x')
+  const upload = () => request('/extract?name=test.epub', Buffer.from(zipSync(files, {level: 0})))
+  const response = await upload()
+  assert.equal(response.status, 200)
+  assert.match((await response.json()).text, /^本文/)
+  files['extra.xhtml'] = strToU8('x')
+  assert.equal((await upload()).status, 413)
 })
 
 test('two extracts occupy both slots until disconnect terminates their tools', {timeout: 8000}, async t => {

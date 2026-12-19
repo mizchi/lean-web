@@ -105,17 +105,19 @@ function readAgy(stream, onDelta) {
       return {error: result.error?.message || result.error || 'エラーが発生しました。'}
     }
     const response = typeof result?.response === 'string' ? result.response : ''
-    if (code === 0 && response.startsWith(sent) && response.length > sent.length) {
-      onDelta?.(response.slice(sent.length))
+    const stdout = response.trim()
+    if (code === 0 && stdout) {
+      if (!response.startsWith(sent)) onDelta?.(stdout, 'replace')
+      else if (response.length > sent.length) onDelta?.(response.slice(sent.length))
     }
-    return {stdout: response.trim()}
+    return {stdout}
   }
 }
 
 /** @param {'claude' | 'agy'} backend
  *  @param {string} prompt
  *  @param {typeof nodeSpawn} spawn
- *  @param {((text: string) => void) | undefined} onDelta
+ *  @param {((text: string, type?: 'delta' | 'replace') => void) | undefined} onDelta
  *  @param {AbortSignal | undefined} signal
  */
 async function runBackend(backend, prompt, spawn, onDelta, signal) {
@@ -268,7 +270,7 @@ async function handleTutor(req, res, spawn) {
     return reply(res, 200, {answer: await ask(packet, spawn, undefined, signal)})
   }
   // Delay the 200 until the first event so a full backend can still return 429.
-  /** @param {{type: 'delta', text: string} | {type: 'done'} | {type: 'error', error: string}} event */
+  /** @param {{type: 'delta' | 'replace', text: string} | {type: 'done'} | {type: 'error', error: string}} event */
   function send(event) {
     if (res.destroyed || res.writableEnded) return
     if (!res.headersSent) res.writeHead(200, {
@@ -278,7 +280,7 @@ async function handleTutor(req, res, spawn) {
     res.write(JSON.stringify(event) + '\n')
   }
   try {
-    await ask(packet, spawn, text => send({type: 'delta', text}), signal)
+    await ask(packet, spawn, (text, type = 'delta') => send({type, text}), signal)
     send({type: 'done'})
   } catch (error) {
     if (error.status === 429) throw error

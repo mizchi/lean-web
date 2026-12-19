@@ -153,7 +153,7 @@ function tutorContext() {
   let distance = Infinity
   for (const message of diagnostics) {
     if (message.line == null || !['warning', 'error'].includes(message.severity) ||
-        !/\bunsolved goals\b/i.test(message.text)) continue
+        !/\bunsolved goals\b|⊢/i.test(message.text)) continue
     const delta = Math.abs(message.line - line)
     if (delta < distance) {
       distance = delta

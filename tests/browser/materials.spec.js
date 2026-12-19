@@ -136,6 +136,38 @@ test('saving a loaded material updates its revision and reports a later conflict
   await expect(draft).toHaveValue('# 編集中')
 })
 
+test('reselecting a material ignores a late response and preserves both drafts', async ({page}) => {
+  const material = {id: 'one', title: '教材'}
+  const first = Promise.withResolvers()
+  const second = Promise.withResolvers()
+  const pending = [first, second]
+  await page.context().route('**/lean-web/materials', route => route.fulfill({json: {materials: [material]}}))
+  await page.context().route('**/lean-web/materials/one', route => pending.shift().resolve(route))
+  await page.locator('#toggle-materials').click()
+  const list = page.locator('#material-list')
+  const draft = page.locator('#draft')
+  await expect(list.locator('option[value="one"]')).toHaveCount(1, {timeout: 5000})
+  await draft.fill('# 新規の下書き')
+  // Await the first change handler after releasing its response, even when it does nothing.
+  const firstLoad = list.evaluate(select => {
+    select.value = 'one'
+    return select.onchange()
+  })
+  const stale = await first.promise
+  await list.selectOption('')
+  await list.selectOption('one')
+  await (await second.promise).fulfill({json: {...material, markdown: '# 新版'}})
+  await expect(draft).toHaveValue('# 新版', {timeout: 5000})
+  await page.locator('#create-material summary').click()
+  await draft.fill('# 編集中')
+  await stale.fulfill({json: {...material, markdown: '# 旧版'}})
+  await firstLoad
+  await expect(draft).toHaveValue('# 編集中', {timeout: 2000})
+  await expect(page.locator('#material-view')).toContainText('新版', {timeout: 2000})
+  await list.selectOption('')
+  await expect(draft).toHaveValue('# 新規の下書き', {timeout: 2000})
+})
+
 test('refresh keeps a pending selection and clears a deleted one', async ({page}) => {
   const detail = Promise.withResolvers()
   let materials = [{id: 'one', title: '教材'}]
@@ -158,6 +190,26 @@ test('refresh keeps a pending selection and clears a deleted one', async ({page}
   await toggle.click()
   await expect(list.locator('option')).toHaveCount(1, {timeout: 5000})
   await expect(list.locator('option:checked')).toHaveText('教材を選択', {timeout: 2000})
+})
+
+test('a corrected stream supplies the displayed answer, draft and consultation history', async ({page}) => {
+  const answer = '最終回答\n```markdown\n# 新しい教材\n```'
+  const events = [{type: 'delta', text: '前置き'}, {type: 'replace', text: answer}, {type: 'done'}]
+  await page.context().route('**/lean-web/tutor', route => route.fulfill({
+    contentType: 'application/x-ndjson',
+    body: events.map(event => JSON.stringify(event) + '\n').join(''),
+  }))
+  await page.locator('#toggle-materials').click()
+  await page.locator('#consult-question').fill('教材を作って')
+  await page.locator('#consult-send').click()
+  await expect(page.locator('#consult-send')).toBeEnabled({timeout: 5000})
+  await expect(page.locator('#consult-messages span')).toHaveText(['教材を作って', answer], {timeout: 2000})
+  await page.locator('#reflect').click()
+  await expect(page.locator('#draft')).toHaveValue('# 新しい教材', {timeout: 2000})
+  await page.locator('#consult-question').fill('続きをお願い')
+  const followUp = page.waitForRequest('**/lean-web/tutor')
+  await page.locator('#consult-send').click()
+  expect((await followUp).postDataJSON().history).toEqual([{question: '教材を作って', answer}])
 })
 
 test('an unclosed Markdown draft does not block consultation or offer a partial draft', async ({page}) => {
