@@ -26,12 +26,28 @@ function run(command, ...args) {
   execFileSync(command, args, {cwd: ROOT, stdio: 'inherit'})
 }
 
+function removeTempDir(tmp) {
+  // A freshly renamed tree can still report ENOTEMPTY. Retry the whole walk.
+  const retryDelay = 50
+  let cause
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, retryDelay)
+    try {
+      rmSync(tmp, {recursive: true, force: true, maxRetries: 3, retryDelay})
+    } catch (error) {
+      cause = error
+    }
+    if (!existsSync(tmp)) return
+  }
+  throw new Error(`Failed to clean up temporary directory ${tmp}`, {cause})
+}
+
 function withTempDir(parent, action) {
   const tmp = mkdtempSync(join(parent, '.build-'))
   try {
     action(tmp)
   } finally {
-    rmSync(tmp, {recursive: true, force: true})
+    removeTempDir(tmp)
   }
 }
 
