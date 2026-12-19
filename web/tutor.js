@@ -1,3 +1,5 @@
+import {chat, message} from './chat.js'
+
 function setupMic(question, reportError) {
   const mic = document.querySelector('#mic')
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition
@@ -46,6 +48,7 @@ function setupMic(question, reportError) {
 
 // Keep model output as text, including any HTML in the Lean source.
 function renderAnswer(entry, answer) {
+  entry.replaceChildren()
   let end = 0
   let suggestion = ''
   for (const match of answer.matchAll(/^[ \t]*```lean[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```[ \t]*$/gim)) {
@@ -60,8 +63,7 @@ function renderAnswer(entry, answer) {
 }
 
 export function setupTutor(editor, getContext) {
-  const pane = document.querySelector('#tutor')
-  const toggle = document.querySelector('#toggle-tutor')
+  const backend = document.querySelector('#backend')
   const messages = document.querySelector('#messages')
   const question = document.querySelector('#question')
   const level = document.querySelector('#hint-level')
@@ -69,54 +71,25 @@ export function setupTutor(editor, getContext) {
   const apply = document.querySelector('#apply')
   let suggestion = ''
 
-  function message(who, text) {
-    const entry = document.createElement('div')
-    const label = document.createElement('strong')
-    label.textContent = who
-    entry.append(label, text)
-    messages.append(entry)
-    messages.scrollTop = messages.scrollHeight
-    return entry
-  }
-  const stopMic = setupMic(question, error => message('音声入力', error))
-  toggle.disabled = false
-  toggle.onclick = () => {
-    pane.hidden = !pane.hidden
-    toggle.setAttribute('aria-expanded', String(!pane.hidden))
-    if (pane.hidden) {
-      stopMic?.()
-      editor.focus()
-    } else {
-      question.focus()
-    }
-  }
-  document.querySelector('#close-tutor').onclick = toggle.onclick
-
+  const stopMic = setupMic(question, error => message(messages, '音声入力', error))
   document.querySelector('#ask').onsubmit = async event => {
     event.preventDefault()
     const text = question.value.trim()
     if (!text || send.disabled) return
     stopMic?.()
-    const packet = {...getContext(), question: text, hintLevel: level.value}
-    message('あなた · ' + level.value, text)
+    const packet = {...getContext(), question: text, hintLevel: level.value, backend: backend.value}
+    message(messages, 'あなた · ' + level.value, text)
     send.disabled = true
     send.textContent = '回答待ち…'
     apply.hidden = true
     question.value = ''
     try {
-      const response = await fetch('tutor', {
-        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(packet),
-      })
-      if (!response.headers.get('content-type')?.includes('application/json')) {
-        throw new Error('家庭教師を使うには、ローカルで just tutor を起動してください。')
-      }
-      const {answer, error} = await response.json()
-      if (!response.ok || !answer) throw new Error(error || '回答を取得できませんでした。')
-      suggestion = renderAnswer(message('家庭教師', ''), answer)
+      const entry = await chat(messages, packet)
+      suggestion = renderAnswer(entry, entry.textContent)
       apply.hidden = !suggestion.trim()
       messages.scrollTop = messages.scrollHeight
     } catch (error) {
-      message('送信エラー', error.message)
+      message(messages, '送信エラー', error.message)
       if (!question.value) question.value = text
     } finally {
       send.disabled = false
@@ -125,8 +98,11 @@ export function setupTutor(editor, getContext) {
   }
 
   apply.onclick = () => {
-    editor.dispatch(editor.state.replaceSelection(suggestion))
+    editor.pushUndoStop()
+    editor.executeEdits('tutor', [{range: editor.getSelection(), text: suggestion}])
+    editor.pushUndoStop()
     editor.focus()
     apply.hidden = true
   }
+  return stopMic
 }

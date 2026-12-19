@@ -8,15 +8,10 @@
     "test": "playwright test"
   },
   "devDependencies": {
-    "@codemirror/commands": "^6.11.2",
-    "@codemirror/language": "^6.13.1",
-    "@codemirror/state": "^6.7.6",
-    "@codemirror/view": "^6.44.2",
-    "@exercism/codemirror-lang-lean": "1.0.1",
-    "@lezer/highlight": "^1.2.5",
     "@playwright/test": "1.63.0",
     "coi-serviceworker": "0.1.7",
     "esbuild": "0.28.2",
-    "fflate": "0.8.2"
+    "fflate": "0.8.2",
+    "monaco-editor": "0.55.1"
   }
 }

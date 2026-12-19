@@ -1,0 +1,106 @@
+import {test, expect} from '@playwright/test'
+import {epubFixture} from '../fixtures.mjs'
+
+test.use({baseURL: 'http://127.0.0.1:4200/lean-web/'})
+
+test.beforeEach(async ({page}) => {
+  await page.goto('./')
+  await expect(page.locator('#open-file')).toBeEnabled()
+})
+
+test('the mock streams partial answers before enabling manual apply', async ({page}) => {
+  await expect(page.locator('#status')).toHaveText('成功')
+  const source = 'example : 1 = 1 := by skip'
+  const workspace = page.locator('.workspace')
+  const width = await workspace.evaluate(el => el.clientWidth)
+  await page.locator('#close-tutor').click()
+  expect(await workspace.evaluate(el => el.clientWidth)).toBeGreaterThan(width)
+  await page.locator('#toggle-tutor').click()
+  await page.evaluate(code => {
+    const {editor} = window.leanApp
+    editor.setValue(code)
+    editor.setSelection({startLineNumber: 1, startColumn: 23, endLineNumber: 1, endColumn: 27})
+    window.partialAnswers = []
+    const log = document.querySelector('#messages')
+    new MutationObserver(() => {
+      const answer = log.querySelector(':scope > div:nth-of-type(2) span')?.textContent
+      if (answer && document.querySelector('#apply').hidden) window.partialAnswers.push(answer)
+    }).observe(log, {subtree: true, childList: true, characterData: true})
+  }, source)
+  await page.locator('#backend').selectOption('agy')
+  await page.locator('#hint-level').selectOption('L3')
+  await page.locator('#question').fill('一手のコードを見せて')
+  const request = page.waitForRequest('**/lean-web/tutor')
+  await page.locator('#send').click()
+  expect((await request).postDataJSON()).toMatchObject({stream: true, backend: 'agy', selection: 'skip'})
+  await expect(page.locator('#messages pre')).toHaveText('rfl', {timeout: 5000})
+  const partial = await page.evaluate(() => window.partialAnswers)
+  expect(new Set(partial).size, JSON.stringify(partial)).toBeGreaterThan(1)
+  expect(partial[0]).toContain('等式')
+  expect(partial[0]).not.toContain('rfl')
+  expect(await page.evaluate(() => window.leanApp.editor.getValue())).toBe(source)
+  await page.locator('#apply').click()
+  expect(await page.evaluate(() => window.leanApp.editor.getValue())).toBe(source.replace('skip', 'rfl'))
+  await expect(page.locator('#status')).toHaveText('成功')
+})
+
+test('consult, edit and save a draft, open it and study its Lean starter', async ({page}) => {
+  await page.locator('#toggle-materials').click()
+  await page.locator('#consult-question').fill('等式を証明する教材を作ってください')
+  const consult = page.waitForRequest('**/lean-web/tutor')
+  await page.locator('#consult-send').click()
+  expect((await consult).postDataJSON()).toMatchObject({mode: 'consult', stream: true})
+  const draft = page.locator('#draft')
+  await expect(page.locator('#reflect')).toBeVisible({timeout: 5000})
+  await expect(draft).toHaveValue('')
+  await page.locator('#reflect').click()
+  await expect(draft).toHaveValue(/```lean[\s\S]*```[\s\S]*## 課題/)
+  const markdown = (await draft.inputValue()).replace('反射律の練習', '初めての証明') +
+    '\n\n<img src=x onerror=alert(1)>\n\n' + '例'.repeat(4000)
+  await draft.fill(markdown)
+  await page.locator('#save-material').click()
+  const list = page.locator('#material-list')
+  await expect(list).toContainText('初めての証明', {timeout: 5000})
+  await list.selectOption({label: '初めての証明'})
+  const view = page.locator('#material-view')
+  await expect(view.getByRole('heading', {name: '初めての証明'})).toBeVisible()
+  await expect(view.locator('strong')).toHaveText('反射律')
+  await expect(view.locator('li code')).toHaveText('skip')
+  await expect(view).toContainText('<img src=x onerror=alert(1)>')
+  await expect(view.locator('img')).toHaveCount(0)
+  await view.getByRole('button', {name: 'エディタに読み込む'}).click()
+  expect(await page.evaluate(() => window.leanApp.editor.getValue())).toBe('example : 1 = 1 := by\n  skip')
+  await expect(page.locator('#output')).toContainText('⊢ 1 = 1')
+  const request = page.waitForRequest('**/lean-web/tutor')
+  await page.locator('#question').fill('何を証明するの？')
+  await page.locator('#send').click()
+  expect((await request).postDataJSON().material).toBe(markdown.slice(0, 4000))
+})
+
+test('upload an EPUB and send only the selected excerpt from the mobile material pane', async ({page}) => {
+  await page.setViewportSize({width: 375, height: 800})
+  await page.locator('#toggle-materials').click()
+  await page.locator('#source-file').setInputFiles({
+    name: 'sample.epub', mimeType: 'application/epub+zip', buffer: epubFixture('数字 &amp; ' + 'a'.repeat(13000)),
+  })
+  const preview = page.locator('#source-preview')
+  await expect(preview).toContainText(/sample.epub.*文字[\s\S]*数字 & a/, {timeout: 5000})
+  expect((await preview.textContent()).length).toBeLessThan(400)
+  expect(await page.evaluate(() => document.body.scrollWidth)).toBe(375)
+  await page.locator('#draft').fill('# 下書き')
+  const request = page.waitForRequest('**/lean-web/tutor')
+  await page.locator('#consult-send').click()
+  const packet = (await request).postDataJSON()
+  expect(packet).toMatchObject({question: 'この資料をもとに教材を作る', draft: '# 下書き', mode: 'consult'})
+  expect(packet.source).toHaveLength(12000)
+  expect(packet.source).toMatch(/^数字 & a/)
+  await expect(page.locator('#reflect')).toBeVisible({timeout: 5000})
+  await page.locator('#clear-source').click()
+  await expect(preview).toBeEmpty()
+  await page.locator('#consult-question').fill('さらに簡単に')
+  const followUp = page.waitForRequest('**/lean-web/tutor')
+  await page.locator('#consult-send').click()
+  const next = (await followUp).postDataJSON()
+  expect(next.source).toBeUndefined()
+  expect(next.history[0].question).toBe(packet.question)
+})

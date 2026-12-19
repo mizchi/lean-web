@@ -1,11 +1,11 @@
-const keywords = new Set(`
+export const keywords = new Set(`
   import unif_hint renaming inline hiding lemma variable theorem axiom inductive structure universe alias
   precedence postfix prefix infix infixl infixr notation end private using namespace instance section protected
   export set_option extends open example opaque def macro elab syntax macro_rules where abbrev noncomputable
   class attribute mutual scoped local forall fun obtain from have show assume let if else then by in with
   calc match nomatch do at
 `.trim().split(/\s+/))
-const types = new Set(['Type', 'Prop', 'Sort'])
+export const types = new Set(['Type', 'Prop', 'Sort'])
 
 /** @typedef {'plain' | 'keyword' | 'type' | 'number' | 'string' | 'comment' | 'error'} Style */
 

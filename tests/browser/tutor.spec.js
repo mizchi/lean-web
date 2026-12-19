@@ -22,10 +22,9 @@ test('ask about the nearest Lean goal, apply the last suggestion and undo', asyn
   })
   const output = page.locator('#output')
   await expect(output).toContainText('⊢ 1 = 1')
-  const editor = page.getByRole('textbox', {name: 'Goals.lean'})
-  const line = editor.locator('.cm-line').nth(4)
+  const editor = page.locator('#source .view-lines')
+  const line = editor.locator('.view-line').nth(4)
   await editor.getByText('skip', {exact: true}).last().dblclick({timeout: 5000})
-  await page.getByRole('button', {name: '家庭教師', exact: true}).click()
   const mic = page.getByRole('button', {name: '音声入力'})
   const supported = await page.evaluate(() => Boolean(window.SpeechRecognition || window.webkitSpeechRecognition))
   await expect(mic).toBeEnabled({enabled: supported})
@@ -55,6 +54,7 @@ test('ask about the nearest Lean goal, apply the last suggestion and undo', asyn
   await expect(line).toHaveText('skip')
   await apply.click()
   await expect(line).toHaveText('rfl')
+  await expect(output).toContainText('⊢ n = n')
   await expect(output).not.toContainText('⊢ 1 = 1')
   await page.keyboard.press('Control+z')
   await expect(line).toHaveText('skip', {timeout: 5000})
@@ -76,11 +76,15 @@ test('dictation edits the question only and a suggestion can be inserted at the 
     }
   })
   const requests = await stubTutor(page, '```lean\nrfl\n```')
-  const editor = page.getByRole('textbox', {name: 'Scratch.lean'})
-  await editor.fill('example : 1 = 1 := by ')
-  await editor.press('End')
+  await page.evaluate(() => {
+    const {editor} = window.leanApp
+    editor.setValue('example : 1 = 1 := by ')
+    editor.focus()
+  })
+  await page.keyboard.press('End')
   await page.locator('#toggle-tutor').click()
   const question = page.getByRole('textbox', {name: '質問'})
+  expect(await page.evaluate(() => document.body.scrollWidth)).toBe(375)
   await question.fill('この等式の')
   await page.getByRole('button', {name: '音声入力'}).click()
   await expect(question).toHaveValue('この等式の次の一手を見せて', {timeout: 5000})
@@ -89,7 +93,26 @@ test('dictation edits the question only and a suggestion can be inserted at the 
   await page.getByRole('button', {name: '送信'}).click()
   await page.getByRole('button', {name: 'エディタに適用'}).click({timeout: 5000})
   expect(requests[0].postDataJSON().selection).toBe('')
-  await expect(editor).toHaveText('example : 1 = 1 := by rfl', {timeout: 5000})
+  expect(await page.evaluate(() => window.leanApp.editor.getValue())).toBe('example : 1 = 1 := by rfl')
   await expect(page.locator('#status')).toHaveText('成功')
   expect(await page.evaluate(() => document.body.scrollWidth)).toBe(375)
+})
+
+test('a failed stream preserves the question and never enables a partial suggestion', async ({page}) => {
+  const events = [
+    {type: 'delta', text: '```lean\nrfl\n```'},
+    {type: 'error', error: 'ログインしてください'},
+  ]
+  const respond = route => route.fulfill({
+    contentType: 'application/x-ndjson',
+    body: events.map(event => JSON.stringify(event) + '\n').join(''),
+  })
+  await page.context().route('**/lean-web/tutor', respond)
+  await page.goto('./')
+  await expect(page.locator('#open-file')).toBeEnabled()
+  await page.locator('#question').fill('教えて')
+  await page.locator('#send').click()
+  await expect(page.locator('#messages')).toContainText(/送信エラー.*ログインしてください/, {timeout: 5000})
+  await expect(page.locator('#question')).toHaveValue('教えて')
+  await expect(page.locator('#apply')).toBeHidden()
 })

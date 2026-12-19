@@ -1,12 +1,8 @@
-import {EditorState} from '@codemirror/state'
-import {EditorView, keymap, lineNumbers} from '@codemirror/view'
-import {defaultKeymap, history, historyKeymap, undo} from '@codemirror/commands'
-import {syntaxHighlighting} from '@codemirror/language'
-import {classHighlighter} from '@lezer/highlight'
-import {leanLanguage} from '@exercism/codemirror-lang-lean'
+import {createEditor, marker, setMarkers} from './editor.js'
 import {setupTutor} from './tutor.js'
+import {setupMaterials} from './materials.js'
 
-let editor
+const editor = createEditor(document.querySelector('#source'))
 const run = document.querySelector('#run')
 const status = document.querySelector('#status')
 const output = document.querySelector('#output')
@@ -63,8 +59,19 @@ function setStatus(text, state = '') {
 function render(messages) {
   diagnostics = messages.map(({severity, line = null, column = null, text}) => ({severity, line, column, text}))
   output.replaceChildren()
+  const markers = []
   for (const message of messages) {
-    const entry = document.createElement('article')
+    const range = marker(editor.getModel(), message)
+    const entry = document.createElement(range ? 'button' : 'article')
+    if (range) {
+      markers.push(range)
+      entry.onclick = () => {
+        const lineNumber = range.startLineNumber
+        editor.setPosition({lineNumber, column: range.startColumn})
+        editor.revealLineInCenter(lineNumber)
+        editor.focus()
+      }
+    }
     entry.className = message.severity
     const heading = document.createElement('small')
     heading.textContent = [message.severity, message.line && [message.line, message.column].join(':')].filter(Boolean).join('  ·  ')
@@ -73,6 +80,7 @@ function render(messages) {
     entry.append(heading, text)
     output.append(entry)
   }
+  setMarkers(editor.getModel(), markers)
   if (!messages.length) output.textContent = '診断はありません。'
 }
 
@@ -115,37 +123,36 @@ function schedule(delay = 350) {
   const id = ++revision
   clearTimeout(timer)
   stopWorker()
+  if (diagnostics.length) {
+    diagnostics = []
+    setMarkers(editor.getModel(), [])
+    output.replaceChildren()
+  }
   setStatus('入力待ち…')
-  timer = setTimeout(() => check(id, editor.state.doc.toString()), delay)
+  timer = setTimeout(() => check(id, editor.getValue()), delay)
 }
 
 function openSource(name, doc) {
-  diagnostics = []
-  const state = EditorState.create({doc, extensions: [
-    leanLanguage, syntaxHighlighting(classHighlighter), lineNumbers(), history(),
-    keymap.of([...defaultKeymap, ...historyKeymap, {mac: 'Ctrl-z', run: undo}]), EditorState.tabSize.of(2),
-    EditorView.contentAttributes.of({'aria-labelledby': 'filename', spellcheck: 'false'}),
-    EditorView.updateListener.of(update => { if (update.docChanged) schedule() }),
-  ]})
-  if (editor) editor.setState(state)
-  else editor = new EditorView({state, parent: document.querySelector('#source')})
+  editor.setValue(doc)
+  editor.updateOptions({ariaLabel: name})
+  editor.setPosition({lineNumber: 1, column: 1})
+  editor.setScrollPosition({scrollTop: 0, scrollLeft: 0})
   document.querySelector('#filename').textContent = name
   schedule(0)
 }
 
 function tutorContext() {
-  const {doc, selection} = editor.state
-  const {from, to, head} = selection.main
-  const line = doc.lineAt(head)
-  let first = line.number
-  while (first > 0 && !/^\s*(theorem|lemma|def|example|instance|abbrev)\b/.test(doc.line(first).text)) first--
-  if (!first) first = Math.max(1, line.number - 5)
-  const last = Math.min(doc.lines, line.number + 3)
+  const model = editor.getModel()
+  const {lineNumber: line, column} = editor.getPosition()
+  let first = line
+  while (first > 0 && !/^\s*(theorem|lemma|def|example|instance|abbrev)\b/.test(model.getLineContent(first))) first--
+  if (!first) first = Math.max(1, line - 5)
+  const last = Math.min(model.getLineCount(), line + 3)
   let goal = null
   let distance = Infinity
   for (const message of diagnostics) {
     if (message.line == null || !/⊢|unsolved goals/i.test(message.text)) continue
-    const delta = Math.abs(message.line - line.number)
+    const delta = Math.abs(message.line - line)
     if (delta < distance) {
       distance = delta
       goal = message.text
@@ -153,13 +160,56 @@ function tutorContext() {
   }
   return {
     filename: document.querySelector('#filename').textContent, revision,
-    cursor: {line: line.number, column: Array.from(doc.sliceString(line.from, head)).length + 1},
-    selection: doc.sliceString(from, to),
-    excerpt: doc.sliceString(doc.line(first).from, doc.line(last).to),
+    cursor: {line, column: Array.from(model.getLineContent(line).slice(0, column - 1)).length + 1},
+    selection: model.getValueInRange(editor.getSelection()),
+    excerpt: model.getValueInRange({
+      startLineNumber: first, startColumn: 1, endLineNumber: last, endColumn: model.getLineMaxColumn(last),
+    }),
     diagnostics, goal,
   }
 }
 
+function setupPanes() {
+  const compact = matchMedia('(max-width: 740px)')
+  const single = matchMedia('(max-width: 1100px)')
+  const tutor = document.querySelector('#tutor')
+  const materials = document.querySelector('#materials')
+  const {getMaterial, refresh} = setupMaterials((name, doc) => {
+    openSource(name, doc)
+    editor.focus()
+  })
+  const stopMic = setupTutor(editor, () => ({...tutorContext(), material: getMaterial()}))
+
+  function setOpen(pane, open) {
+    pane.hidden = !open
+    document.querySelector('#toggle-' + pane.id).setAttribute('aria-expanded', String(open))
+    if (pane === tutor && !open) stopMic?.()
+    if (pane === materials && open) refresh()
+  }
+  for (const pane of [tutor, materials]) {
+    const toggle = document.querySelector('#toggle-' + pane.id)
+    toggle.disabled = false
+    toggle.onclick = () => {
+      if (pane.hidden && single.matches) setOpen(pane === tutor ? materials : tutor, false)
+      setOpen(pane, pane.hidden)
+      if (pane.hidden) editor.focus()
+      else pane.querySelector(pane === tutor ? 'textarea' : '#material-list').focus()
+    }
+    document.querySelector('#close-' + pane.id).onclick = toggle.onclick
+  }
+  single.onchange = () => {
+    if (single.matches && !materials.hidden) setOpen(tutor, false)
+  }
+  if (!compact.matches) setOpen(tutor, true)
+  editor.onDidFocusEditorText(() => {
+    if (compact.matches) {
+      setOpen(tutor, false)
+      setOpen(materials, false)
+    }
+  })
+}
+
+editor.onDidChangeModelContent(() => schedule())
 run.addEventListener('click', () => schedule(0))
 window.addEventListener('keydown', event => {
   if (!run.disabled && (event.metaKey || event.ctrlKey) && event.key === 'Enter') {
@@ -182,7 +232,8 @@ if (!crossOriginIsolated) {
   try {
     openSource('Scratch.lean', await (await asset('./Scratch.lean')).text())
     run.disabled = openFile.disabled = false
-    setupTutor(editor, tutorContext)
+    setupPanes()
+    window.leanApp = {editor, openSource}
   } catch (error) {
     setStatus('読み込みエラー', 'error')
     output.textContent = String(error)

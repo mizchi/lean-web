@@ -182,3 +182,69 @@ test('static files resolve indexes and stay inside dist', async t => {
     assert.equal(response.status, 404, path)
   }
 })
+
+test('streaming returns multiple deltas followed by done, or a terminal error', async t => {
+  setMock(t, true)
+  const origin = await listen(t)
+  const stream = async body => {
+    const response = await fetch(origin + '/lean-web/tutor', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({...packet, ...body, stream: true}),
+    })
+    assert.match(response.headers.get('content-type'), /^application\/x-ndjson/)
+    return (await response.text()).trim().split('\n').map(line => JSON.parse(line))
+  }
+  const events = await stream({})
+  assert.deepEqual(events.pop(), {type: 'done'})
+  assert.ok(events.length > 1)
+  assert.ok(events.every(event => event.type === 'delta'))
+  assert.equal(events.map(event => event.text).join(''), mockAnswer)
+  const [failure] = await stream({backend: 'invalid'})
+  assert.equal(failure.type, 'error')
+  assert.match(failure.error, /claude.*agy/)
+})
+
+test('agy runs in a disposable workspace with the prompt as the print argument', async t => {
+  setMock(t, false)
+  const run = t.mock.fn((command, args, options) =>
+    spawn(process.execPath, ['-e', 'console.log(process.cwd())'], options))
+  const cwd = await ask({...packet, backend: 'agy'}, run)
+  const [command, args, options] = run.mock.calls[0].arguments
+  assert.equal(command, 'agy')
+  assert.deepEqual(args, ['-p', buildPrompt(packet), '--mode', 'plan', '--sandbox', '--disable-slash-commands', '--output-format', 'text'])
+  assert.notEqual(cwd, process.cwd())
+  assert.equal(options.timeout, 180_000)
+  assert.throws(() => realpathSync(options.cwd), {code: 'ENOENT'})
+})
+
+test('prompts include bounded study material, consultation draft and selected source', async () => {
+  const {buildConsultPrompt} = await import('../tutor.mjs')
+  const study = buildPrompt({...packet, material: '# 教材本文' + 'a'.repeat(4000) + 'outside'})
+  assert.match(study, /教材本文/)
+  assert.doesNotMatch(study, /outside/)
+  const prompt = buildConsultPrompt({
+    question: '足し算', draft: '# 自然数', source: '引用部分' + 'a'.repeat(12000) + 'outside',
+  })
+  assert.match(prompt, /足し算/)
+  assert.match(prompt, /自然数/)
+  assert.match(prompt, /引用部分/)
+  assert.match(prompt, /```markdown/)
+  assert.doesNotMatch(prompt, /outside/)
+})
+
+test('CLI streaming keeps split UTF-8 characters and reports a later nonzero exit', async t => {
+  setMock(t, false)
+  const run = (_command, _args, options) => spawn(process.execPath, ['-e', `
+    const bytes = Buffer.from('証明')
+    process.stdout.write(bytes.subarray(0, 4))
+    setTimeout(() => {
+      process.stdout.write(bytes.subarray(4))
+      console.error('認証が必要です')
+      process.exitCode = 1
+    }, 30)
+  `], options)
+  const chunks = []
+  await assert.rejects(ask({...packet, backend: 'agy'}, run, chunk => chunks.push(chunk)),
+    /agy の呼び出しに失敗しました。認証が必要です/)
+  assert.equal(chunks.join(''), '証明')
+})
