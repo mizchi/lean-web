@@ -12,13 +12,15 @@ wasm:
     pnpm install --frozen-lockfile
     bash scripts/build-wasm.sh
 
-web port="8741": build
-    @echo "http://127.0.0.1:{{port}}/lean-web/"
-    python3 -m http.server "$1" --bind 127.0.0.1 --directory dist
+web port="": build
+    @node serve.mjs ${1:+"$1"}
+
+tutor port="": build
+    @node tutor.mjs ${1:+"$1"}
 
 tui *args:
-    @uv run --locked playground.py "$@"
+    @node playground.mjs "$@"
 
 test: build
-    uv run --locked python -m unittest discover -s tests
+    node --test tests/*.test.mjs
     pnpm test

@@ -1,9 +1,0 @@
-[project]
-name = "lean-web"
-version = "0.1.0"
-requires-python = ">=3.11"
-dependencies = [
-    "pygments>=2.18,<3",
-    "rich>=13.3,<16",
-    "textual>=6,<9",
-]

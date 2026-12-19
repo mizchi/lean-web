@@ -5,6 +5,7 @@ import {dirname, join} from 'node:path'
 const site = process.argv[2]
 const {metafile} = await build({
   entryPoints: ['web/app.js'], outfile: join(site, 'app.js'),
+  loader: {'.ttf': 'dataurl'},
   bundle: true, minify: true, format: 'esm', metafile: true,
 })
 
@@ -18,6 +19,8 @@ for (const file of Object.keys(metafile.inputs)) {
     dir = parent
   }
   const {name} = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
-  if (!notices.has(name)) notices.set(name, name + '\n' + readFileSync(join(dir, 'LICENSE'), 'utf8'))
+  if (notices.has(name)) continue
+  const files = ['LICENSE', 'ThirdPartyNotices.txt'].filter(file => existsSync(join(dir, file)))
+  notices.set(name, [name, ...files.map(file => readFileSync(join(dir, file), 'utf8'))].join('\n'))
 }
 writeFileSync(join(site, 'licenses/editor.txt'), [...notices.values()].join('\n\n'))
