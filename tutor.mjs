@@ -10,6 +10,7 @@ import {buffer} from 'node:stream/consumers'
 import {setTimeout as delay} from 'node:timers/promises'
 import {extract} from './extract.mjs'
 import {getMaterial, listMaterials, RequestError, saveMaterial} from './materials.mjs'
+import {resolvePaths} from './paths.mjs'
 import {listenFromCLI, serveStatic} from './serve.mjs'
 
 const SIZE_ERROR = {error: '質問と検査結果を合わせて 1 MiB 以内にしてください。'}
@@ -314,8 +315,8 @@ async function route(req, res, {dist, dir, token, spawn}) {
   reply(res, 404, {error: '送信先が見つかりません。'})
 }
 
-export function createTutorServer(dist, spawn = nodeSpawn) {
-  const dir = process.env.LEAN_WEB_MATERIALS_DIR || join(import.meta.dirname, 'materials')
+export function createTutorServer(staticRoot, spawn = nodeSpawn) {
+  const {dist, dir} = resolvePaths(staticRoot)
   const token = Buffer.from(randomBytes(32).toString('hex'))
   const server = createServer((req, res) => {
     route(req, res, {dist, dir, token, spawn}).catch(error => {

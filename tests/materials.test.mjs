@@ -1,27 +1,67 @@
 import assert from 'node:assert/strict'
 import {spawn, spawnSync} from 'node:child_process'
 import {once} from 'node:events'
-import {existsSync, mkdtempDisposableSync, readFileSync, symlinkSync, utimesSync, writeFileSync} from 'node:fs'
+import {existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, symlinkSync, utimesSync, writeFileSync} from 'node:fs'
 import {createServer} from 'node:net'
 import {tmpdir} from 'node:os'
-import {join} from 'node:path'
+import {join, relative} from 'node:path'
 import {test} from 'node:test'
 import {strToU8, zipSync} from 'fflate'
 import {createTutorServer} from '../tutor.mjs'
 import {epubFixture, pdfFixture, tutorHeaders, web} from './fixtures.mjs'
 
+function setDirectory(t, dir) {
+  const previous = process.env.LEAN_WEB_MATERIALS_DIR
+  if (dir === undefined) delete process.env.LEAN_WEB_MATERIALS_DIR
+  else process.env.LEAN_WEB_MATERIALS_DIR = dir
+  t.after(() => {
+    if (previous === undefined) delete process.env.LEAN_WEB_MATERIALS_DIR
+    else process.env.LEAN_WEB_MATERIALS_DIR = previous
+  })
+}
+
+test('the tutor refuses materials under dist even with a separate static root', t => {
+  const dist = join(import.meta.dirname, '..', 'dist')
+  setDirectory(t, relative(process.cwd(), dist) + '/lean-web/../lean-web/private')
+  assert.throws(() => createTutorServer(), /LEAN_WEB_MATERIALS_DIR/)
+  assert.throws(() => createTutorServer(web), /LEAN_WEB_MATERIALS_DIR/)
+  process.env.LEAN_WEB_MATERIALS_DIR = dist
+  assert.throws(() => createTutorServer(), /LEAN_WEB_MATERIALS_DIR/)
+})
+
+test('the tutor refuses static directories through aliases, including missing descendants', t => {
+  using tmp = mkdtempDisposableSync(join(tmpdir(), 'lean-web-'))
+  const root = join(tmp.path, 'public')
+  const alias = join(tmp.path, 'alias')
+  mkdirSync(root)
+  symlinkSync(root, alias)
+  setDirectory(t, join(alias, 'new', 'materials'))
+  assert.throws(() => createTutorServer(root), /LEAN_WEB_MATERIALS_DIR/)
+  assert.equal(existsSync(join(root, 'new')), false)
+  process.env.LEAN_WEB_MATERIALS_DIR = root
+  assert.throws(() => createTutorServer(alias), /LEAN_WEB_MATERIALS_DIR/)
+  mkdirSync(join(root, 'sub'))
+  symlinkSync(join(root, 'sub'), join(tmp.path, 'link'))
+  process.env.LEAN_WEB_MATERIALS_DIR = join(tmp.path, 'link') + '/../private'
+  assert.throws(() => createTutorServer(root), /LEAN_WEB_MATERIALS_DIR/)
+})
+
+test('the default store and a sibling of the static root are allowed', t => {
+  setDirectory(t, undefined)
+  assert.doesNotThrow(() => createTutorServer())
+  process.env.LEAN_WEB_MATERIALS_DIR = web + '-private'
+  assert.doesNotThrow(() => createTutorServer(web))
+})
+
 async function setup(t) {
   const tmp = mkdtempDisposableSync(join(tmpdir(), 'lean-web-'))
   const dir = join(tmp.path, 'materials')
-  const previous = process.env.LEAN_WEB_MATERIALS_DIR
-  process.env.LEAN_WEB_MATERIALS_DIR = dir
+  setDirectory(t, dir)
   const server = createTutorServer(web)
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => {
     server.close()
-    if (previous === undefined) delete process.env.LEAN_WEB_MATERIALS_DIR
-    else process.env.LEAN_WEB_MATERIALS_DIR = previous
     tmp.remove()
   })
   const origin = 'http://127.0.0.1:' + server.address().port
@@ -97,9 +137,7 @@ test('missing, stale and concurrent revisions cannot overwrite a material', asyn
   assert.deepEqual(await (await request('/materials/' + id)).json(), {...saved, markdown: '# ' + saved.title})
 })
 
-test('a second process cannot publish the same material revision', {timeout: 5000}, async t => {
-  const {dir, request} = await setup(t)
-  const base = await (await request('/materials', {markdown: '# 初版'})).json()
+async function pauseWriter(t, dir, base) {
   // Pause the other process at rename so the server races a fully prepared save.
   const writer = spawn(process.execPath, ['--input-type=module', '-e', `
     import {once} from 'node:events'
@@ -108,6 +146,7 @@ test('a second process cannot publish the same material revision', {timeout: 500
     import {saveMaterial} from './materials.mjs'
     const rename = fs.rename
     fs.rename = async (...args) => {
+      if (!args[1].endsWith('.md')) return rename(...args)
       process.send('ready')
       await once(process, 'message')
       return rename(...args)
@@ -119,6 +158,13 @@ test('a second process cannot publish the same material revision', {timeout: 500
   })
   t.after(() => writer.kill())
   await once(writer, 'message')
+  return writer
+}
+
+test('a second process cannot publish the same material revision', {timeout: 5000}, async t => {
+  const {dir, request} = await setup(t)
+  const base = await (await request('/materials', {markdown: '# 初版'})).json()
+  const writer = await pauseWriter(t, dir, base)
   const other = await request('/materials', {...base, markdown: '# B'})
   const closed = once(writer, 'close')
   writer.send('continue')
@@ -126,6 +172,20 @@ test('a second process cannot publish the same material revision', {timeout: 500
   assert.equal(other.status, 409)
   const saved = await (await request('/materials/' + base.id)).json()
   assert.equal(saved.markdown, '# A')
+  assert.notEqual(saved.updatedAt, base.updatedAt)
+})
+
+test('a killed writer releases its reservation for exactly one retry', {timeout: 5000}, async t => {
+  const {dir, request} = await setup(t)
+  const base = await (await request('/materials', {markdown: '# 初版'})).json()
+  const writer = await pauseWriter(t, dir, base)
+  const closed = once(writer, 'close')
+  writer.kill('SIGKILL')
+  assert.deepEqual(await closed, [null, 'SIGKILL'])
+  const saves = await Promise.all(['# B', '# C'].map(markdown => request('/materials', {...base, markdown})))
+  assert.deepEqual(saves.map(r => r.status).sort(), [200, 409])
+  const saved = await saves.find(r => r.ok).json()
+  assert.equal(readFileSync(join(dir, base.id + '.md'), 'utf8'), '# ' + saved.title)
   assert.notEqual(saved.updatedAt, base.updatedAt)
 })
 
@@ -164,6 +224,16 @@ test('EPUB extracts ordered text, decodes entities and saves a bounded preview',
   assert.equal(readFileSync(join(dir, 'sources', long.id + '.txt'), 'utf8').length, long.chars)
   assert.equal((await request('/extract?name=x.zip', epubFixture())).status, 400)
   assert.equal((await request('/extract?name=x.pdf', Buffer.alloc(20 * 1024 * 1024 + 1))).status, 413)
+})
+
+test('EPUB handles repeated unclosed tags, comments and script/style in bounded time', {timeout: 4000}, async t => {
+  const {request} = await setup(t)
+  const html = '<!--hidden--><STYLE>hidden</STYLE><script>hidden</script><p>Hello  &amp; &#x2200;</p>' +
+    '<script>'.repeat(50_000) + '<style>'.repeat(50_000) + '<!--'.repeat(50_000) + '<p '.repeat(50_000)
+  const book = Buffer.from(zipSync({'chapter.html': strToU8(html)}))
+  const result = await (await request('/extract?name=test.epub', book)).json()
+  assert.ok(result.text.startsWith('Hello & ∀\n<!--'))
+  assert.equal(result.chars, 'Hello & ∀\n'.length + 50_000 * 7 - 1)
 })
 
 test('EPUB follows the spine and falls back to filename order without a readable package', async t => {

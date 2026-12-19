@@ -4,11 +4,25 @@ import {get, post} from './session.js'
 // A Markdown draft may itself contain fenced Lean blocks.
 function latestDraft(answer) {
   const lines = answer.split('\n')
+  const fences = []
   let start = -1
   let end = -1
   for (const [i, line] of lines.entries()) {
-    if (/^ *`{3,}markdown[ \t]*\r?$/i.test(line)) start = i + 1
-    else if (/^ *`{3,}[ \t]*\r?$/.test(line)) end = i
+    const match = /^ *(`{3,})(.*)\r?$/.exec(line)
+    if (!match) continue
+    const width = match[1].length
+    const info = match[2].trim()
+    if (!fences.length) {
+      if (info.toLowerCase() !== 'markdown') continue
+      start = i + 1
+      end = -1
+      fences.push(width)
+    } else if (info) {
+      fences.push(width)
+    } else if (width >= fences.at(-1)) {
+      fences.pop()
+      if (!fences.length) end = i
+    }
   }
   return start >= 0 && end > start ? lines.slice(start, end).join('\n').trim() : ''
 }
@@ -88,7 +102,11 @@ export function setupMaterials(load) {
   let current, source
   let selectionGeneration = 0
   let newDraft = ''
-  let suggestion = ''
+
+  function clearSuggestion() {
+    reflect.hidden = true
+    reflect.onclick = null
+  }
 
   backend.onchange = () => { tutorBackend.value = backend.value }
   tutorBackend.onchange = () => { backend.value = tutorBackend.value }
@@ -109,6 +127,7 @@ export function setupMaterials(load) {
 
   function resetMaterial() {
     selectionGeneration++
+    clearSuggestion()
     if (current) draft.value = newDraft
     current = undefined
     view.hidden = true
@@ -176,31 +195,36 @@ export function setupMaterials(load) {
     event.preventDefault()
     const text = question.value.trim()
     if (!text || send.disabled || sourceFile.disabled) return
+    const id = current?.id
+    const generation = selectionGeneration
+    const selected = () => generation === selectionGeneration && id === current?.id
     const packet = {
       mode: 'consult', question: text, backend: backend.value, draft: draft.value,
       source: source?.text.slice(0, 12_000).toWellFormed(), history: history.slice(-6),
     }
     send.disabled = sourceFile.disabled = true
-    reflect.hidden = true
+    clearSuggestion()
     question.value = ''
     message(log, 'あなた', text)
     try {
       const entry = await chat(log, packet)
+      if (!selected()) return
       history.push({question: text, answer: entry.textContent})
-      suggestion = latestDraft(entry.textContent)
-      reflect.hidden = !suggestion
+      const suggestion = latestDraft(entry.textContent)
+      if (!suggestion) return
+      reflect.hidden = false
+      reflect.onclick = () => {
+        if (!selected()) return
+        draft.value = suggestion
+        draft.focus()
+        clearSuggestion()
+      }
     } catch (error) {
       message(log, '送信エラー', error.message)
-      if (!question.value) question.value = text
+      if (selected() && !question.value) question.value = text
     } finally {
       send.disabled = sourceFile.disabled = false
     }
-  }
-
-  reflect.onclick = () => {
-    draft.value = suggestion
-    draft.focus()
-    reflect.hidden = true
   }
 
   save.onclick = async () => {

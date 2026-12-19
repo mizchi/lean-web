@@ -40,7 +40,7 @@ just web
 
 - 教材は `materials/<id>.md` に保存する。質問、相談、教材保存の JSON は各 1 MiB まで。
 - PDF / EPUB は 20 MiB まで。原本は抽出後に破棄し、`materials/sources/<id>.txt` に 2,000,000 文字まで保存する。ブラウザには先頭 60,000 文字までを返す。
-- `materials/` は Git の追跡対象外。環境変数 `LEAN_WEB_MATERIALS_DIR` で保存先を変更できる。
+- `materials/` は Git の追跡対象外。環境変数 `LEAN_WEB_MATERIALS_DIR` で保存先を変更できる。教材の公開や再ビルドによる消失を防ぐため、`dist/` と静的配信ディレクトリの外を指定する。
 
 ## WASM とプレビュー
 

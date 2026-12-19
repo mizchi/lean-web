@@ -10,6 +10,7 @@ const output = document.querySelector('#output')
 const openFile = document.querySelector('#open-file')
 
 let revision = 0
+let sourceGeneration = 0
 let diagnostics = []
 let timer
 let activeWorker
@@ -133,7 +134,11 @@ function schedule(delay = 350) {
   timer = setTimeout(() => check(id, editor.getValue()), delay)
 }
 
-function openSource(name, doc) {
+/** @param {string | Promise<string>} source */
+async function openSource(name, source) {
+  const generation = ++sourceGeneration
+  const doc = typeof source === 'string' ? source : await source
+  if (generation !== sourceGeneration) return
   editor.setValue(doc)
   editor.updateOptions({ariaLabel: name})
   editor.setPosition({lineNumber: 1, column: 1})
@@ -235,8 +240,8 @@ window.addEventListener('keydown', event => {
 openFile.addEventListener('change', async () => {
   const file = openFile.files[0]
   if (!file) return
-  openSource(file.name, await file.text())
   openFile.value = ''
+  await openSource(file.name, file.text())
 })
 
 if (!crossOriginIsolated) {
@@ -244,7 +249,7 @@ if (!crossOriginIsolated) {
   output.textContent = 'HTTPS または localhost で開き、Service Worker を許可してください。'
 } else {
   try {
-    openSource('Scratch.lean', await (await asset('./Scratch.lean')).text())
+    await openSource('Scratch.lean', asset('./Scratch.lean').then(response => response.text()))
     run.disabled = openFile.disabled = false
     setupPanes()
     window.leanApp = {editor, openSource}

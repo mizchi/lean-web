@@ -15,10 +15,30 @@ const entities = {
   copy: '©', times: '×', le: '≤', ge: '≥', rarr: '→', forall: '∀', exist: '∃',
 }
 
+function stripBlocks(text, openings) {
+  const endings = {comment: /-->/g, script: /<\/script>/gi, style: /<\/style>/gi}
+  const parts = []
+  let start = 0
+  for (let match; (match = openings.exec(text));) {
+    const kind = match[1]?.toLowerCase() ?? 'comment'
+    const end = endings[kind]
+    if (!end) continue
+    end.lastIndex = openings.lastIndex
+    if (!end.test(text)) {
+      // No later opener of this kind can close either. Scan this suffix only once.
+      endings[kind] = null
+      continue
+    }
+    parts.push(text.slice(start, match.index))
+    start = openings.lastIndex = end.lastIndex
+  }
+  return parts.join('') + text.slice(start)
+}
+
 function plainText(html) {
-  return html.replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
-    .replace(/<\/?(?:p|div|br|li|h[1-6]|tr|section|body)\b[^>]*>/gi, '\n')
-    .replace(/<[^>]*>/g, '')
+  return stripBlocks(html, /<!--|<(script|style)\b[^<>]*>/gi)
+    .replace(/<\/?(?:p|div|br|li|h[1-6]|tr|section|body)\b[^<>]*>/gi, '\n')
+    .replace(/<[^<>]*>/g, '')
     .replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (entity, key) => {
       if (key[0] !== '#') return Object.hasOwn(entities, key) ? entities[key] : entity
       const n = Number(key.slice(1).replace(/^x/i, '0x'))
@@ -56,7 +76,7 @@ function* elements(xml, name) {
 }
 
 async function spineOrder(files, read) {
-  const xml = async file => (await read(file)).replace(/<!--[\s\S]*?-->/g, '')
+  const xml = async file => stripBlocks(await read(file), /<!--/g)
   const container = await xml('META-INF/container.xml')
   const opf = elements(container, 'rootfile').next().value?.['full-path']
   if (!files.has(opf) || !/\.opf$/i.test(opf)) return

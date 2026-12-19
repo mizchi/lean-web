@@ -3,8 +3,8 @@ import {readFile, realpath, stat} from 'node:fs/promises'
 import {createServer} from 'node:http'
 import {extname, join, sep} from 'node:path'
 import {pipeline} from 'node:stream/promises'
+import {DIST, resolvePaths} from './paths.mjs'
 
-const DIST = join(import.meta.dirname, 'dist')
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -56,8 +56,9 @@ export function listenFromCLI(server) {
 }
 
 if (import.meta.main) {
+  const {dist} = resolvePaths()
   const server = createServer((req, res) => {
-    if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res)
+    if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res, dist)
     res.writeHead(405, {Allow: 'GET, HEAD'}).end()
   })
   listenFromCLI(server)

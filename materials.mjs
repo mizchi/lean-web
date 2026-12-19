@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto'
-import {constants, lstat, mkdir, open, readdir, rename, rm} from 'node:fs/promises'
+import {constants, lstat, mkdir, mkdtempDisposable, open, readdir, rename, rm, rmdir} from 'node:fs/promises'
 import {join} from 'node:path'
 
 export class RequestError extends Error {
@@ -69,6 +69,36 @@ export async function listMaterials(dir) {
   return {materials: materials.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))}
 }
 
+// Publish a nonempty directory atomically. rename cannot replace another nonempty
+// directory. The only entry is both the owner's unique token and the pending file.
+async function reserve(stage, lock, conflict) {
+  for (;;) {
+    try {
+      return await rename(stage, lock)
+    } catch (error) {
+      if (error.code !== 'ENOTEMPTY' && error.code !== 'EEXIST') throw error
+    }
+    const entries = await readdir(lock).catch(error => {
+      if (error.code !== 'ENOENT') throw error
+      return []
+    })
+    if (!entries.length) continue
+    const [owner] = entries
+    const pid = /^([1-9]\d*)-[\da-f-]{36}$/.exec(owner)?.[1]
+    if (entries.length !== 1 || !pid) throw conflict
+    try {
+      process.kill(Number(pid), 0)
+    } catch (error) {
+      // A reused PID or an inaccessible process must keep the reservation.
+      if (error.code !== 'ESRCH') throw conflict
+      // Another reaper may already have replaced the lock. Only remove this token.
+      await rm(join(lock, owner), {force: true})
+      continue
+    }
+    throw conflict
+  }
+}
+
 /** @returns {Promise<MaterialSummary>} */
 export async function saveMaterial(dir, {id = randomUUID(), title, markdown, updatedAt}) {
   const file = materialPath(dir, id)
@@ -86,12 +116,12 @@ export async function saveMaterial(dir, {id = randomUUID(), title, markdown, upd
   const current = await inspect()
   if ((current && !current.isFile()) || current?.mtime.toISOString() !== updatedAt) throw conflict
 
-  // Exclusive creation reserves this material across processes until rename consumes the temp file.
-  const tmp = file + '.tmp'
-  await using handle = await open(tmp, 'wx').catch(error => {
-    if (error.code === 'EEXIST') throw conflict
-    throw error
-  })
+  const lock = file + '.lock'
+  const owner = process.pid + '-' + randomUUID()
+  await using stage = await mkdtempDisposable(join(dir, '.save-'))
+  await using handle = await open(join(stage.path, owner), 'wx')
+  await reserve(stage.path, lock, conflict)
+  const tmp = join(lock, owner)
   try {
     await handle.writeFile(prefix + markdown)
     let {mtime} = await handle.stat()
@@ -100,7 +130,7 @@ export async function saveMaterial(dir, {id = randomUUID(), title, markdown, upd
       await handle.utimes(mtime, new Date(current.mtime.getTime() + 1))
       mtime = (await handle.stat()).mtime
     }
-    // A previous writer may have published between inspect() and open().
+    // A previous writer may have published between inspect() and reserve().
     const latest = await inspect()
     if (current?.ino !== latest?.ino || current?.mtimeMs !== latest?.mtimeMs ||
         current?.ctimeMs !== latest?.ctimeMs) throw conflict
@@ -109,5 +139,10 @@ export async function saveMaterial(dir, {id = randomUUID(), title, markdown, upd
   } catch (error) {
     await rm(tmp, {force: true})
     throw error
+  } finally {
+    // A subsequent writer may already own the directory.
+    await rmdir(lock).catch(error => {
+      if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(error.code)) throw error
+    })
   }
 }

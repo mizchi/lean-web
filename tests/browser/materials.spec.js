@@ -222,3 +222,117 @@ test('an unclosed Markdown draft does not block consultation or offer a partial 
   await expect(page.locator('#consult-send')).toBeEnabled({timeout: 5000})
   await expect(page.locator('#reflect')).toBeHidden({timeout: 2000})
 })
+
+test('a nested Lean fence cannot close an unfinished Markdown draft', async ({page}) => {
+  const markdown = '# 練習\n```lean\n#eval 1\n```'
+  let answer = '```markdown\n' + markdown
+  await page.context().route('**/lean-web/tutor', route => route.fulfill({json: {answer}}))
+  await page.locator('#toggle-materials').click()
+  const send = page.locator('#consult-send')
+  const reflect = page.locator('#reflect')
+  const ask = async () => {
+    await page.locator('#consult-question').fill('下書きを作って')
+    await send.click()
+    await expect(send).toBeEnabled({timeout: 5000})
+  }
+  await ask()
+  await expect(page.locator('#consult-messages')).toContainText('#eval 1')
+  await expect(reflect).toBeHidden({timeout: 2000})
+  answer += '\n```\n補足\n```lean\n#eval 2\n```'
+  await ask()
+  await reflect.click({timeout: 5000})
+  await expect(page.locator('#draft')).toHaveValue(markdown, {timeout: 2000})
+})
+
+async function selectLesson(page) {
+  const materials = [
+    {id: 'a', title: 'A', markdown: '# A\n```lean\n#eval 1\n```'},
+    {id: 'b', title: 'B', markdown: '# B'},
+  ]
+  await page.context().route('**/lean-web/materials', route => route.fulfill({json: {materials}}))
+  for (const material of materials) {
+    await page.context().route('**/lean-web/materials/' + material.id, route => route.fulfill({json: material}))
+  }
+  await page.locator('#toggle-materials').click()
+  const list = page.locator('#material-list')
+  await list.selectOption('a', {timeout: 5000})
+  await expect(page.locator('#draft')).toHaveValue(materials[0].markdown, {timeout: 5000})
+  return list
+}
+
+test('a late consultation cannot replace the draft of another lesson', async ({page}) => {
+  const pending = Promise.withResolvers()
+  await page.context().route('**/lean-web/tutor', route => pending.resolve(route))
+  const list = await selectLesson(page)
+  await page.locator('#create-material summary').click()
+  await page.locator('#consult-question').fill('A を改訂')
+  await page.locator('#consult-send').click()
+  const route = await pending.promise
+  expect(route.request().postDataJSON().draft).toContain('# A')
+  await list.selectOption('b')
+  const draft = page.locator('#draft')
+  await expect(draft).toHaveValue('# B', {timeout: 5000})
+  await page.locator('#create-material summary').click()
+  await draft.fill('# B 編集中')
+  await route.fulfill({json: {answer: '```markdown\n# A の改訂案\n```'}})
+  await expect(page.locator('#consult-send')).toBeEnabled({timeout: 5000})
+  const reflect = page.locator('#reflect')
+  await reflect.evaluate(button => button.click())
+  await expect(draft).toHaveValue('# B 編集中', {timeout: 2000})
+  await expect(reflect).toBeHidden()
+})
+
+test('reselecting the same lesson invalidates an already received suggestion', async ({page}) => {
+  await page.context().route('**/lean-web/tutor', route =>
+    route.fulfill({json: {answer: '```markdown\n# 改訂案\n```'}}))
+  const list = await selectLesson(page)
+  await page.locator('#create-material summary').click()
+  await page.locator('#consult-question').fill('改訂')
+  await page.locator('#consult-send').click()
+  const reflect = page.locator('#reflect')
+  await expect(reflect).toBeVisible({timeout: 5000})
+  await list.selectOption('')
+  await list.selectOption('a')
+  await expect(page.locator('#draft')).toHaveValue(/^# A/, {timeout: 5000})
+  await page.locator('#create-material summary').click()
+  await expect(reflect).toBeHidden({timeout: 2000})
+  await reflect.evaluate(button => button.click())
+  await expect(page.locator('#draft')).toHaveValue(/^# A/, {timeout: 2000})
+})
+
+async function startSlowFile(page) {
+  await page.evaluate(() => {
+    const read = File.prototype.text
+    File.prototype.text = function () {
+      if (this.name !== 'Slow.lean') return read.call(this)
+      return new Promise(resolve => { window.finishFile = () => resolve('#eval 0') })
+    }
+  })
+  await page.locator('#open-file').setInputFiles({
+    name: 'Slow.lean', mimeType: 'text/plain', buffer: Buffer.from('#eval 0'),
+  })
+  await page.waitForFunction(() => Boolean(window.finishFile))
+}
+
+test('a late file read cannot replace a Lean starter or its edits', async ({page}) => {
+  await selectLesson(page)
+  await startSlowFile(page)
+  await page.getByRole('button', {name: 'エディタに読み込む'}).click()
+  await expect(page.locator('#filename')).toHaveText('A.lean', {timeout: 2000})
+  await page.keyboard.press('End')
+  await page.keyboard.type(' + 2')
+  await page.evaluate(() => window.finishFile())
+  expect(await page.evaluate(() => window.leanApp.editor.getValue())).toBe('#eval 1 + 2')
+  await expect(page.locator('#filename')).toHaveText('A.lean', {timeout: 2000})
+})
+
+test('the latest file selection wins when reads finish in reverse order', async ({page}) => {
+  await startSlowFile(page)
+  await page.locator('#open-file').setInputFiles({
+    name: 'Fast.lean', mimeType: 'text/plain', buffer: Buffer.from('#eval 2'),
+  })
+  await expect(page.locator('#filename')).toHaveText('Fast.lean', {timeout: 2000})
+  await page.evaluate(() => window.finishFile())
+  expect(await page.evaluate(() => window.leanApp.editor.getValue())).toBe('#eval 2')
+  await expect(page.locator('#filename')).toHaveText('Fast.lean', {timeout: 2000})
+})

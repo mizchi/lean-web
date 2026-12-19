@@ -8,10 +8,12 @@ import {
 import {basename, join} from 'node:path'
 import {parseArgs} from 'node:util'
 import {gunzipSync, gzipSync} from 'node:zlib'
+import {resolvePaths} from '../paths.mjs'
 
 const ROOT = join(import.meta.dirname, '..')
 const CACHE = join(ROOT, '.cache')
-const DIST = join(ROOT, 'dist')
+// just tutor builds before starting the server. Reject an unsafe store before swapping sites.
+const {dist: DIST} = resolvePaths()
 const SITE = join(DIST, 'lean-web')
 const LEAN = '62b6a2291302d4bbeace37642a066b7510d0145c'
 const MIRROR = 'a8aed095534e67061e2626b94e8e69193099091d'
